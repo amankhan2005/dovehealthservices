@@ -5,7 +5,8 @@
 import express from "express";
 import crypto from "node:crypto";
 import { config } from "../config.js";
-import { Invitation } from "../models/index.js";
+import { Invitation, LinkDelivery, Recipient } from "../models/index.js";
+import { suppress } from "../services/suppression.js";
 import { ah } from "../lib/http.js";
 
 const router = express.Router();
@@ -60,7 +61,15 @@ router.post(
       // Never downgrade a final state (bounced/complained) to "delayed".
       const filter = { providerMessageId: messageId };
       if (status === "delayed") filter.deliveryStatus = { $in: ["unknown", "delayed"] };
-      await Invitation.updateOne(filter, { $set: { deliveryStatus: status, deliveryUpdatedAt: new Date() } });
+      const update = { $set: { deliveryStatus: status, deliveryUpdatedAt: new Date() } };
+      await Promise.all([Invitation.updateOne(filter, update), LinkDelivery.updateOne(filter, update)]);
+      // A bounced or complained address is never emailed again (any survey).
+      if (status === "bounced" || status === "complained") {
+        const inv = await Invitation.findOne({ providerMessageId: messageId }).select("recipient").lean();
+        const recipient = inv ? await Recipient.findById(inv.recipient).select("emailHash").lean() : null;
+        const link = recipient ? null : await LinkDelivery.findOne({ providerMessageId: messageId }).select("emailHash").lean();
+        await suppress({ emailHash: recipient?.emailHash || link?.emailHash, audience: "all", reason: status, source: "resend-webhook" });
+      }
     }
     return res.json({ ok: true });
   })

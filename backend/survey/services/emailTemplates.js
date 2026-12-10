@@ -23,7 +23,9 @@ export function defaultSubject(surveyType) {
   return COPY[surveyType].subject;
 }
 
-export function invitationEmail({ surveyType, name, link, subject, message, expiresAt }) {
+// personal: an invitation link (pre-filled, single use); otherwise the public survey link.
+// unsubscribeUrl: shown in the footer of every survey email.
+export function invitationEmail({ surveyType, name, link, subject, message, expiresAt, personal = true, unsubscribeUrl = "" }) {
   const copy = COPY[surveyType];
   const first = String(name || "").trim().split(/\s+/)[0] || "there";
   const intro = message?.trim() || copy.body;
@@ -50,10 +52,10 @@ export function invitationEmail({ surveyType, name, link, subject, message, expi
       <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="border-radius:6px;background:${BRAND};">
         <a href="${escapeHtml(link)}" style="display:inline-block;padding:14px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:6px;">Start the survey</a>
       </td></tr></table>
-      <p style="margin:22px 0 0;font-size:13px;line-height:1.6;color:${MUTED};">This link is personal to you${expires ? ` and works until ${escapeHtml(expires)}` : ""}. If the button doesn't work, copy this address into your browser:<br><a href="${escapeHtml(link)}" style="color:${BRAND};word-break:break-all;">${escapeHtml(link)}</a></p>
+      <p style="margin:22px 0 0;font-size:13px;line-height:1.6;color:${MUTED};">${personal ? `This link is personal to you${expires ? ` and works until ${escapeHtml(expires)}` : ""}. ` : ""}If the button doesn't work, copy this address into your browser:<br><a href="${escapeHtml(link)}" style="color:${BRAND};word-break:break-all;">${escapeHtml(link)}</a></p>
     </td></tr>
     <tr><td style="padding:24px 32px 28px;">
-      <p style="margin:0;padding-top:18px;border-top:1px solid ${LINE};font-size:12px;line-height:1.6;color:${MUTED};">Please don't reply with personal health information. If you are in crisis, call or text 988, or call 911 in an emergency.<br>Dove Health · 2101 St Paul St, 1st FL, Baltimore, MD 21218</p>
+      <p style="margin:0;padding-top:18px;border-top:1px solid ${LINE};font-size:12px;line-height:1.6;color:${MUTED};">Please don't reply with personal health information. If you are in crisis, call or text 988, or call 911 in an emergency.<br>Dove Health · 2101 St Paul St, 1st FL, Baltimore, MD 21218${unsubscribeUrl ? `<br><a href="${escapeHtml(unsubscribeUrl)}" style="color:${MUTED};">Unsubscribe from survey emails</a>` : ""}</p>
     </td></tr>
   </table>
 </td></tr>
@@ -67,10 +69,11 @@ export function invitationEmail({ surveyType, name, link, subject, message, expi
     intro,
     "",
     `Start the survey: ${link}`,
-    expires ? `This link is personal to you and works until ${expires}.` : "This link is personal to you.",
+    personal ? (expires ? `This link is personal to you and works until ${expires}.` : "This link is personal to you.") : "",
     "",
     "Please don't reply with personal health information. If you are in crisis, call or text 988, or call 911 in an emergency.",
     "Dove Health · 2101 St Paul St, 1st FL, Baltimore, MD 21218",
+    ...(unsubscribeUrl ? ["", `Unsubscribe from survey emails: ${unsubscribeUrl}`] : []),
   ].join("\n");
 
   return { subject: finalSubject, html, text };

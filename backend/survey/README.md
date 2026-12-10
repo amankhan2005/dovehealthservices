@@ -124,6 +124,28 @@ email (a short reason is required) and exporting with full contacts are recorded
   (asks you to type the database name; turns two-factor sign-in off for `ADMIN_EMAIL` and ends its
   sessions).
 
+## 4b. Survey management (dashboard → Surveys)
+
+- **Public links:** `https://<domain>/survey/employee` and `/survey/client`. Anyone with the link can
+  respond — no account, invitation or email list. Each survey can be switched **Active/Inactive**;
+  an inactive survey's page says it isn't open and submissions are refused.
+- **Duplicate/abuse protection without accounts:** one response per email address per survey per
+  `SURVEY_RESUBMIT_HOURS` (24), per-IP rate limits, a honeypot field, and single-use invitation links.
+- **Send survey link:** emails the public link to one address (optional). The same address isn't
+  sent the same survey again within `SURVEY_LINK_RESEND_HOURS` (24); unsubscribed/bounced addresses
+  are refused. Each send is listed in *Delivery history* (masked) with its status and error, and
+  with the responses later submitted from that address (viewing them and revealing the address
+  are audit-logged; revealing needs the password).
+- **Automatic emails:** per survey, on/off and "every N days". Each is one recurring campaign run
+  by the scheduler (one email per recipient per cycle, retries, idempotent sends). Recipients are
+  that survey's list on the **Recipients** page — the only contact source (added by hand or CSV
+  import). Turning on sends the first emails at the next scheduler tick, then every N days.
+- **Unsubscribe:** every survey email has an unsubscribe link (`/survey/unsubscribe`, signed token,
+  confirmed with a button). Bounced/complained addresses (Resend webhook) are suppressed for all
+  surveys. Suppressed addresses are skipped by automatic emails and refused by "Send survey link".
+- **Log mode:** with `SURVEY_EMAIL_TRANSPORT=log` nothing is sent; sends are recorded as
+  **Not sent** and the dashboard shows a banner.
+
 ## 5. Email provider (Resend)
 
 Resend was already integrated in this codebase, so it is used here as well. SendGrid is not wired.

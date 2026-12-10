@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { api, qs } from "../lib/api";
 import { fmtDateTime, fmtNum, fmtPct, relative } from "../lib/format";
+import { audienceIncomplete } from "../lib/audience";
 import { useAuth } from "./AuthContext";
 import { PageHeader } from "./AdminLayout";
 import {
@@ -42,7 +43,8 @@ export function CampaignStatus({ c }) {
   if (c.status === "archived") return <Badge>Archived</Badge>;
   if (c.status === "paused") return <Badge tone="warn" dot>Paused</Badge>;
   if (c.status === "draft") return <Badge tone="neutral" dot>{c.recurring ? "Schedule not started" : "Draft"}</Badge>;
-  if (!c.recurring) return <Badge tone="brand" dot>One-off · sent</Badge>;
+  // A one-off campaign is "active" once its round has been started — not proof of delivery.
+  if (!c.recurring) return <Badge tone="brand" dot>{c.lastRunAt ? "One-off · round started" : "One-off"}</Badge>;
   return <Badge tone="success" dot>Active · every {c.intervalDays} days</Badge>;
 }
 
@@ -114,7 +116,13 @@ function CampaignEditor({ campaign, onClose, onSaved }) {
   const [preview, setPreview] = useState(false);
   const tagsData = useAsync(() => api.get(`/admin/recipients${qs({ audience: form.surveyType, limit: 5 })}`), [form.surveyType]);
 
+  const incomplete = audienceIncomplete(form.audience);
   useEffect(() => {
+    // Nothing chosen yet: don't send an audience the API would reject (400).
+    if (audienceIncomplete(form.audience)) {
+      setCount(null);
+      return undefined;
+    }
     const t = setTimeout(() => {
       api.post("/admin/campaigns/preview-audience", { surveyType: form.surveyType, audience: form.audience })
         .then((d) => setCount(d.count))
@@ -209,9 +217,13 @@ function CampaignEditor({ campaign, onClose, onSaved }) {
             <RecipientPicker audience={form.surveyType} selected={form.audience.recipientIds} onChange={(ids) => setAudience({ recipientIds: ids })} />
           )}
           {(errors["audience.tags"] || errors["audience.recipientIds"]) && <p className="field-error">{errors["audience.tags"] || errors["audience.recipientIds"]}</p>}
-          <p className="mt-2.5 text-[13.5px] text-ink-2">
-            <strong className="text-ink">{count === null ? "…" : fmtNum(count)}</strong> active {form.surveyType === "employee" ? "employees" : "clients"} match. Inactive recipients are never emailed.
-          </p>
+          {incomplete ? (
+            <p className="mt-2.5 text-[13.5px] text-muted">{incomplete}</p>
+          ) : (
+            <p className="mt-2.5 text-[13.5px] text-ink-2">
+              <strong className="text-ink">{count === null ? "…" : fmtNum(count)}</strong> active {form.surveyType === "employee" ? "employees" : "clients"} match. Inactive and unsubscribed recipients are never emailed.
+            </p>
+          )}
         </fieldset>
 
         <div className="rounded-md border border-line p-4">
@@ -290,8 +302,8 @@ export default function Campaigns() {
                 </div>
                 <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-line pt-4 text-[13px] sm:grid-cols-4">
                   <div><dt className="text-muted">Next send</dt><dd className="m-0 font-semibold text-ink">{c.status === "active" && c.recurring && c.nextRunAt ? relative(c.nextRunAt) : "—"}</dd></div>
-                  <div><dt className="text-muted">Last sent</dt><dd className="m-0 font-semibold text-ink">{c.lastRunAt ? relative(c.lastRunAt) : "Never"}</dd></div>
-                  <div><dt className="text-muted">Last round</dt><dd className="m-0 font-semibold tabular-nums text-ink">{s ? `${s.sent} sent${s.failed ? ` · ${s.failed} failed` : ""}` : "—"}</dd></div>
+                  <div><dt className="text-muted">Last round started</dt><dd className="m-0 font-semibold text-ink">{c.lastRunAt ? relative(c.lastRunAt) : "Never"}</dd></div>
+                  <div><dt className="text-muted">Last round</dt><dd className="m-0 font-semibold tabular-nums text-ink">{s ? `${s.sent} sent${s.notSent ? ` · ${s.notSent} not sent (email off)` : ""}${s.failed ? ` · ${s.failed} failed` : ""}` : "—"}</dd></div>
                   <div><dt className="text-muted">Completed</dt><dd className="m-0 font-semibold tabular-nums text-ink">{s && s.sent ? `${s.completed} (${fmtPct(s.completed / s.sent)})` : "—"}</dd></div>
                 </dl>
               </Link>
@@ -314,7 +326,9 @@ const INV_STATUS = {
   failed: ["Failed", "danger"],
   cancelled: ["Cancelled", "neutral"],
 };
-const DELIVERY = { delivered: "Delivered", bounced: "Bounced", complained: "Marked as spam", delayed: "Delayed", unknown: "" };
+const DELIVERY = { delivered: "Delivered", bounced: "Bounced", complained: "Marked as spam", delayed: "Delayed", unknown: "", not_sent: "" };
+// Log mode: processed, but nothing left the server.
+const invStatus = (i) => (i.status === "sent" && i.deliveryStatus === "not_sent" ? ["Not sent (email off)", "warn"] : INV_STATUS[i.status]);
 
 function RunInvitations({ campaignId, run, onClose, canManage, onRetried }) {
   const toast = useToast();
@@ -358,7 +372,7 @@ function RunInvitations({ campaignId, run, onClose, canManage, onRetried }) {
                 {data.items.map((i) => (
                   <tr key={i.id}>
                     <td><span className="font-semibold text-ink">{i.recipient.name}</span><span className="block text-[12.5px] text-muted">{i.recipient.email}</span></td>
-                    <td><Badge tone={INV_STATUS[i.status][1]}>{INV_STATUS[i.status][0]}</Badge>{i.attempts > 1 && <span className="ml-1.5 text-[12px] text-muted">{i.attempts} tries</span>}</td>
+                    <td><Badge tone={invStatus(i)[1]}>{invStatus(i)[0]}</Badge>{i.attempts > 1 && <span className="ml-1.5 text-[12px] text-muted">{i.attempts} tries</span>}</td>
                     <td>{DELIVERY[i.deliveryStatus] || <span className="text-muted">—</span>}</td>
                     <td className="whitespace-nowrap">{i.openedAt ? fmtDateTime(i.openedAt) : <span className="text-muted">—</span>}</td>
                     <td className="whitespace-nowrap">{i.completedAt ? <span className="inline-flex items-center gap-1 text-success"><CheckCircle2 className="size-4" />{fmtDateTime(i.completedAt)}</span> : <span className="text-muted">—</span>}</td>
@@ -405,10 +419,11 @@ export function CampaignDetail() {
     try {
       if (kind === "send") {
         const res = await api.post(`/admin/campaigns/${id}/send`, { newCycle });
-        toast(res.run.queued ? `${res.run.queued} invitations queued for round ${res.run.cycle}.` : `No new invitations — everyone in round ${res.run.cycle} was already invited.`);
+        const off = data.emailTransport !== "resend" ? " Email delivery is off, so nothing will be delivered." : "";
+        toast(res.run.queued ? `${res.run.queued} invitations queued for round ${res.run.cycle}.${off}` : `No new invitations — everyone in round ${res.run.cycle} was already invited.`);
       } else if (kind === "activate") {
         await api.post(`/admin/campaigns/${id}/activate`, startAt ? { startAt: new Date(startAt).toISOString() } : {});
-        toast("Schedule started.");
+        toast(data.emailTransport !== "resend" ? "Schedule started. Email delivery is off, so nothing will be delivered." : "Schedule started.");
       } else {
         await api.post(`/admin/campaigns/${id}/${kind}`);
         toast({ pause: "Campaign paused. Queued emails are on hold.", resume: "Campaign resumed.", archive: "Campaign archived." }[kind]);
@@ -453,7 +468,7 @@ export function CampaignDetail() {
           ["Audience", `${fmtNum(c.audienceSize)} active`, audienceText(c)],
           ["Current round", c.currentCycle ? `Round ${c.currentCycle}` : "Not started", c.cycleStartedAt ? `Started ${fmtDateTime(c.cycleStartedAt)}` : "No invitations sent yet"],
           ["Next automatic send", c.recurring ? (c.status === "active" && c.nextRunAt ? fmtDateTime(c.nextRunAt) : c.status === "paused" ? "Paused" : "Schedule not started") : "One-off", c.recurring ? `Every ${c.intervalDays} days` : "No schedule"],
-          ["Last sent", c.lastRunAt ? fmtDateTime(c.lastRunAt) : "Never", c.lastRunAt ? relative(c.lastRunAt) : ""],
+          ["Last round started", c.lastRunAt ? fmtDateTime(c.lastRunAt) : "Never", c.lastRunAt ? relative(c.lastRunAt) : ""],
         ].map(([label, value, sub]) => (
           <div key={label} className="panel p-5">
             <p className="text-[13px] font-medium text-muted">{label}</p>
@@ -479,7 +494,7 @@ export function CampaignDetail() {
                     <td className="tabular-nums">{r.cycle}</td>
                     <td>{r.trigger === "schedule" ? "Scheduled" : r.trigger === "manual" ? "Manual" : "Retry"}</td>
                     <td><Badge tone={RUN_STATUS[r.status][1]}>{RUN_STATUS[r.status][0]}</Badge>{r.stats.held > 0 && <span className="ml-1.5 text-[12px] text-warn">{r.stats.held} held</span>}</td>
-                    <td className="text-right tabular-nums">{r.stats.sent}</td>
+                    <td className="text-right tabular-nums">{r.stats.sent}{r.stats.notSent ? <span className="block text-[12px] text-warn">{r.stats.notSent} not sent (email off)</span> : null}</td>
                     <td className={`text-right tabular-nums ${r.stats.failed ? "font-semibold text-crisis" : ""}`}>{r.stats.failed}</td>
                     <td className="text-right tabular-nums">{r.stats.delivered || <span className="text-muted">—</span>}</td>
                     <td className="text-right tabular-nums">{r.stats.opened}</td>

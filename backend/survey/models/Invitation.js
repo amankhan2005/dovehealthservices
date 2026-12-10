@@ -3,7 +3,8 @@ import { SURVEY_TYPES } from "./Survey.js";
 
 // held = waiting while the campaign is paused.
 export const SEND_STATUSES = ["queued", "held", "sending", "sent", "failed", "cancelled"];
-export const DELIVERY_STATUSES = ["unknown", "delivered", "delayed", "bounced", "complained"];
+// not_sent = handled while SURVEY_EMAIL_TRANSPORT=log: nothing actually left the server.
+export const DELIVERY_STATUSES = ["unknown", "not_sent", "delivered", "delayed", "bounced", "complained"];
 
 const InvitationSchema = new mongoose.Schema(
   {

@@ -13,6 +13,10 @@ const RecipientSchema = new mongoose.Schema(
     phoneMasked: { type: String, default: "" },
     tags: { type: [String], default: [] },
     active: { type: Boolean, default: true },
+    // Set when the address unsubscribed, bounced or complained (see services/suppression.js):
+    // automatic and individual emails are never sent to it again.
+    suppressedAt: { type: Date, default: null },
+    suppressionReason: { type: String, default: "" },
     lastInvitedAt: { type: Date, default: null },
     lastCompletedAt: { type: Date, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyAdminUser" },

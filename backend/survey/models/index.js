@@ -9,3 +9,5 @@ export { default as CampaignRun } from "./CampaignRun.js";
 export { default as Invitation } from "./Invitation.js";
 export { default as AuditLog } from "./AuditLog.js";
 export { default as SchedulerStatus } from "./SchedulerStatus.js";
+export { default as Suppression } from "./Suppression.js";
+export { default as LinkDelivery } from "./LinkDelivery.js";

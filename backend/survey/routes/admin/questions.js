@@ -220,7 +220,8 @@ const surveySchema = z.object({
   privacyNotice: z.string().trim().min(20, "A privacy notice is required.").max(4000),
   sensitiveConcernsNotice: z.string().trim().max(2000).default(""),
   thankYouMessage: z.string().trim().max(2000).default(""),
-  allowPublicResponses: z.boolean(),
+  // No longer used (every active survey is public); accepted for older dashboards.
+  allowPublicResponses: z.boolean().optional().default(true),
   active: z.boolean(),
   ratingLabels: ratingLabelsSchema,
 });

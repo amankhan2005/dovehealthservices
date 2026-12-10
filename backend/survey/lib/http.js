@@ -41,7 +41,9 @@ export function errorHandler(err, req, res, next) {
     return res.status(400).json({ ok: false, message: "Invalid request.", errors: fieldErrors(err) });
   }
   if (err instanceof HttpError) {
-    return res.status(err.status).json({ ok: false, message: err.message, errors: err.details });
+    // details.code → a machine-readable "code"; other details → field "errors".
+    const { code, ...errors } = err.details || {};
+    return res.status(err.status).json({ ok: false, message: err.message, ...(code ? { code } : {}), errors: Object.keys(errors).length ? errors : undefined });
   }
   if (err?.type === "entity.too.large") {
     return res.status(413).json({ ok: false, message: "Request is too large." });

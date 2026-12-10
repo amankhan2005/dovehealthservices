@@ -17,7 +17,8 @@ import { config } from "../config.js";
 import { Campaign, CampaignRun, Invitation, Recipient } from "../models/index.js";
 import { decrypt, encrypt, hashToken, newToken } from "../lib/crypto.js";
 import { conflict, badRequest } from "../lib/http.js";
-import { sendEmail } from "./mailer.js";
+import { sendEmail, transportName } from "./mailer.js";
+import { unsubscribeUrl } from "./suppression.js";
 import { invitationEmail } from "./emailTemplates.js";
 
 export const WORKER_ID = `${os.hostname()}:${process.pid}:${crypto.randomBytes(3).toString("hex")}`;
@@ -41,7 +42,8 @@ export function surveyLink(surveyType, token) {
 }
 
 export function recipientFilter(campaign) {
-  const filter = { audience: campaign.surveyType, active: true };
+  // Never unsubscribed, bounced or complained addresses.
+  const filter = { audience: campaign.surveyType, active: true, suppressedAt: null };
   const mode = campaign.audience?.mode || "all";
   if (mode === "tags") filter.tags = { $in: campaign.audience.tags || [] };
   if (mode === "selected") filter._id = { $in: campaign.audience.recipientIds || [] };
@@ -297,11 +299,9 @@ export async function deliverPending({ limit = config.sendBatchSize } = {}) {
       Recipient.findById(inv.recipient).select("+emailEnc").lean(),
     ]);
 
-    if (!campaign || campaign.status === "archived" || !recipient || !recipient.active) {
-      await Invitation.updateOne(
-        { _id: inv._id },
-        { $set: { status: "cancelled", lockedUntil: null, lastError: !recipient?.active ? "Recipient inactive" : "Campaign archived" } }
-      );
+    if (!campaign || campaign.status === "archived" || !recipient || !recipient.active || recipient.suppressedAt) {
+      const reason = !recipient?.active ? "Recipient inactive" : recipient?.suppressedAt ? `Recipient ${recipient.suppressionReason || "unsubscribed"}` : "Campaign archived";
+      await Invitation.updateOne({ _id: inv._id }, { $set: { status: "cancelled", lockedUntil: null, lastError: reason } });
       stats.cancelled += 1;
       continue;
     }
@@ -325,6 +325,7 @@ export async function deliverPending({ limit = config.sendBatchSize } = {}) {
         subject: campaign.subject,
         message: campaign.message,
         expiresAt: inv.expiresAt,
+        unsubscribeUrl: unsubscribeUrl(inv.surveyType, recipient.emailHash),
       });
       const result = await sendEmail({
         to: decrypt(recipient.emailEnc),
@@ -348,6 +349,8 @@ export async function deliverPending({ limit = config.sendBatchSize } = {}) {
             providerMessageId: result.id,
             lockedUntil: null,
             lastError: "",
+            // Log transport: recorded, but nothing actually left the server.
+            ...(transportName() === "log" ? { deliveryStatus: "not_sent", deliveryUpdatedAt: new Date() } : {}),
           },
         }
       );
@@ -406,6 +409,7 @@ export async function runStats(runIds) {
         cancelled: { $sum: { $cond: [{ $eq: ["$status", "cancelled"] }, 1, 0] } },
         delivered: { $sum: { $cond: [{ $eq: ["$deliveryStatus", "delivered"] }, 1, 0] } },
         bounced: { $sum: { $cond: [{ $in: ["$deliveryStatus", ["bounced", "complained"]] }, 1, 0] } },
+        notSent: { $sum: { $cond: [{ $eq: ["$deliveryStatus", "not_sent"] }, 1, 0] } },
         opened: { $sum: { $cond: [{ $ne: ["$openedAt", null] }, 1, 0] } },
         completed: { $sum: { $cond: [{ $ne: ["$completedAt", null] }, 1, 0] } },
       },

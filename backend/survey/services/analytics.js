@@ -123,7 +123,8 @@ export async function overview({ days = 30 } = {}) {
 
   const invitationWindow = { sentAt: { $gte: curStart } };
   const [sent15, completed15] = await Promise.all([
-    Invitation.countDocuments({ ...invitationWindow, status: "sent" }),
+    // Handed to the email provider only — log-mode invitations were never sent.
+    Invitation.countDocuments({ ...invitationWindow, status: "sent", deliveryStatus: { $ne: "not_sent" } }),
     Invitation.countDocuments({ ...invitationWindow, completedAt: { $ne: null } }),
   ]);
 

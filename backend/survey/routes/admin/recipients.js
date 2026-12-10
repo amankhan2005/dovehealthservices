@@ -8,6 +8,7 @@ import { decrypt, emailIndex, encrypt, normaliseEmail } from "../../lib/crypto.j
 import { maskEmail, maskPhone, normalisePhone } from "../../lib/mask.js";
 import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
+import { applySuppressions } from "../../services/suppression.js";
 
 const router = express.Router();
 const audienceSchema = z.enum(SURVEY_TYPES);
@@ -53,6 +54,8 @@ function serialise(r) {
     phone: r.phoneMasked || "",
     tags: r.tags || [],
     active: r.active,
+    // Unsubscribed, bounced or complained: never emailed (shown in the list).
+    suppressed: r.suppressionReason ? r.suppressionReason : r.suppressedAt ? "unsubscribed" : null,
     lastInvitedAt: r.lastInvitedAt,
     lastCompletedAt: r.lastCompletedAt,
     createdAt: r.createdAt,
@@ -115,6 +118,7 @@ router.post(
       ...contactFields(data),
       createdBy: req.admin._id,
     });
+    await applySuppressions(data.audience);
     await audit(req, "recipient.created", { targetType: "recipient", targetId: recipient._id, details: { audience: data.audience } });
     res.status(201).json({ ok: true, recipient: serialise(recipient.toObject()) });
   })
@@ -252,6 +256,7 @@ router.post(
     if (!result.created && !result.updated && !result.skipped && result.errors.length) {
       throw badRequest("No rows could be imported. Check the column names: name, email, phone (optional), tags (optional).", { rows: result.errors });
     }
+    await applySuppressions(audience);
     await audit(req, "recipient.imported", { targetType: "recipients", targetId: audience, details: { ...result, errors: result.errors.length } });
     res.json({ ok: true, ...result });
   })

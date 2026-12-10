@@ -162,11 +162,21 @@ describe("public surveys", () => {
     assert.equal(cliList.data.items[0].email, "cli***@example.org");
   });
 
-  test("invitation-only mode blocks public submissions", async () => {
-    await Survey.updateOne({ type: "client" }, { $set: { allowPublicResponses: false } });
-    const res = await submit("client");
-    assert.equal(res.status, 403);
-    await Survey.updateOne({ type: "client" }, { $set: { allowPublicResponses: true } });
+  test("an inactive survey says it isn't open and refuses submissions", async () => {
+    const { questions } = await getSurvey("client");
+    await Survey.updateOne({ type: "client" }, { $set: { active: false } });
+    try {
+      const page = await t.api("GET", "/api/survey/public/surveys/client");
+      assert.equal(page.status, 404);
+      assert.equal(page.data.code, "SURVEY_INACTIVE");
+      const res = await t.api("POST", "/api/survey/public/surveys/client/responses", {
+        body: { name: "Alex Rivera", email: "inactive.check@example.org", consent: true, answers: fullAnswers(questions) },
+      });
+      assert.equal(res.status, 404);
+      assert.equal(res.data.code, "SURVEY_INACTIVE");
+    } finally {
+      await Survey.updateOne({ type: "client" }, { $set: { active: true } });
+    }
   });
 });
 

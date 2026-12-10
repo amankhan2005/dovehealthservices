@@ -22,8 +22,7 @@ export const DEFAULT_SURVEYS = {
     thankYouMessage:
       "Thank you for taking the time to share your feedback. HR reviews every response, and your input helps shape how we support our team.",
     ratingLabels: ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"],
-    // Employees respond only through their personal invitation link (no login).
-    allowPublicResponses: false,
+    allowPublicResponses: true,
   },
   client: {
     // Public heading: clients must not see internal labels like "Client Feedback Survey".
@@ -37,7 +36,6 @@ export const DEFAULT_SURVEYS = {
     thankYouMessage:
       "Thank you for sharing your experience with us. Your feedback helps us improve the care and support we provide.",
     ratingLabels: ["Very poor", "Poor", "Fair", "Good", "Excellent"],
-    // Clients can use the direct feedback link without an invitation.
     allowPublicResponses: true,
   },
 };

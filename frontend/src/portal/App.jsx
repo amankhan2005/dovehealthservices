@@ -4,6 +4,7 @@ import PublicLayout from "./pages/PublicLayout";
 import Landing from "./pages/Landing";
 import SurveyPage from "./pages/SurveyPage";
 import Privacy from "./pages/Privacy";
+import Unsubscribe from "./pages/Unsubscribe";
 import NotFound from "./pages/NotFound";
 import { Spinner } from "./components/ui";
 
@@ -20,6 +21,7 @@ export default function App() {
       <Route path="survey" element={<PublicLayout />}>
         <Route index element={<Landing />} />
         <Route path="privacy" element={<Privacy />} />
+        <Route path="unsubscribe" element={<Unsubscribe />} />
         <Route path=":type" element={<SurveyPage />} />
       </Route>
       <Route

@@ -177,8 +177,8 @@ function SurveySettings({ survey, onClose, onSaved }) {
     setSaving(true);
     setError(null);
     try {
-      const { title, intro, privacyNotice, sensitiveConcernsNotice, thankYouMessage, allowPublicResponses, active, ratingLabels } = form;
-      await api.put(`/admin/surveys/${survey.type}`, { title, intro, privacyNotice, sensitiveConcernsNotice, thankYouMessage, allowPublicResponses, active, ratingLabels });
+      const { title, intro, privacyNotice, sensitiveConcernsNotice, thankYouMessage, active, ratingLabels } = form;
+      await api.put(`/admin/surveys/${survey.type}`, { title, intro, privacyNotice, sensitiveConcernsNotice, thankYouMessage, active, ratingLabels });
       toast("Survey settings saved.");
       onSaved();
     } catch (err) {
@@ -196,7 +196,6 @@ function SurveySettings({ survey, onClose, onSaved }) {
       <div className="space-y-5">
         <div className="grid gap-4 rounded-md border border-line p-4 sm:grid-cols-2">
           <Toggle checked={form.active} onChange={(v) => setForm({ ...form, active: v })} label="Survey open" description="When off, the survey page shows as unavailable." />
-          <Toggle checked={form.allowPublicResponses} onChange={(v) => setForm({ ...form, allowPublicResponses: v })} label="Accept responses without an invitation" description="When off, only personal invitation links work." />
         </div>
         <Field label="Title" required error={errors.title} hint={survey.type === "client" ? "The heading clients see. Use friendly wording (e.g. “We'd Love to Hear About Your Experience”), not an internal label like “Client Survey”." : "The heading employees see on the survey page."}>{(p) => <input {...p} className="input" maxLength={160} value={form.title} onChange={set("title")} />}</Field>
         <Field label="Introduction" error={errors.intro}>{(p) => <textarea {...p} rows={3} className="input" maxLength={2000} value={form.intro} onChange={set("intro")} />}</Field>
@@ -307,7 +306,7 @@ export default function Questions() {
         {survey && (
           <span className="flex flex-wrap gap-2">
             <Badge tone={survey.active ? "success" : "warn"} dot>{survey.active ? "Open" : "Closed"}</Badge>
-            <Badge tone="neutral">{survey.allowPublicResponses ? "Open link + invitations" : "Invitation only"}</Badge>
+            <Badge tone="neutral">Public link</Badge>
           </span>
         )}
       </div>

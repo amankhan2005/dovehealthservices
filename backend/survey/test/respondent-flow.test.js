@@ -44,10 +44,10 @@ const respond = async (type, extra = {}) =>
 const tokenFrom = (text) => decodeURIComponent(text.match(/invite=([A-Za-z0-9_%-]+)/)[1]);
 
 describe("no respondent login; access settings", () => {
-  test("defaults: employee survey is invitation-only, client feedback is open", async () => {
+  test("both surveys are public: anyone with the link can respond, no invitation needed", async () => {
     const emp = (await t.api("GET", "/api/survey/public/surveys/employee")).data.survey;
     const cli = (await t.api("GET", "/api/survey/public/surveys/client")).data.survey;
-    assert.equal(emp.allowPublicResponses, false);
+    assert.equal(emp.allowPublicResponses, true);
     assert.equal(cli.allowPublicResponses, true);
   });
 
@@ -57,10 +57,10 @@ describe("no respondent login; access settings", () => {
     assert.ok(res.data.thankYouMessage, "no confirmation message");
   });
 
-  test("employees cannot submit without a valid invitation", async () => {
+  test("employees submit through the public link without an invitation; made-up invitation tokens are refused", async () => {
     const none = await respond("employee");
-    assert.equal(none.status, 403);
-    assert.match(none.data.message || none.data.error || "", /invitation/i);
+    assert.equal(none.status, 201, JSON.stringify(none.data));
+    assert.ok(none.data.thankYouMessage);
     assert.equal((await respond("employee", { inviteToken: "not-a-real-token" })).status, 400);
   });
 

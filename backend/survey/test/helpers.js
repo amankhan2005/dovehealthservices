@@ -10,6 +10,9 @@ process.env.SURVEY_SCHEDULER_ENABLED = "false";
 process.env.SURVEY_PUBLIC_URL = "https://site.test/survey";
 process.env.RESEND_WEBHOOK_SECRET = `whsec_${crypto.randomBytes(24).toString("base64")}`;
 process.env.SURVEY_MAX_LOGIN_ATTEMPTS = "5";
+// Feature suites submit the same email repeatedly; the duplicate guards are tested on their own.
+process.env.SURVEY_RESUBMIT_HOURS = "0";
+process.env.SURVEY_LINK_RESEND_HOURS = "0";
 // Existing website settings, set explicitly so tests never pick up real values:
 // an empty Resend key guarantees the website's mailer cannot send anything.
 process.env.RESEND_API_KEY = "";

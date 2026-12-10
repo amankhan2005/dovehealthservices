@@ -4,7 +4,7 @@ import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { Campaign, CampaignRun, Invitation, Recipient, SURVEY_TYPES } from "../../models/index.js";
-import { ah, badRequest, notFound, parse } from "../../lib/http.js";
+import { ah, badRequest, conflict, notFound, parse } from "../../lib/http.js";
 import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
 import {
@@ -45,10 +45,13 @@ const campaignSchema = z.object({
   intervalDays: z.coerce.number().int().min(1).max(365).default(config.defaultIntervalDays),
 });
 
-async function loadCampaign(id) {
+// Automatic survey emails (managedFor) are controlled from Surveys, not here: readable
+// (history, retries) but not editable, startable or archivable through campaign routes.
+async function loadCampaign(id, { allowManaged = false } = {}) {
   if (!mongoose.isValidObjectId(id)) throw notFound("Campaign not found.");
   const campaign = await Campaign.findById(id);
   if (!campaign) throw notFound("Campaign not found.");
+  if (campaign.managedFor && !allowManaged) throw conflict("This is a survey's automatic email schedule. Change it on the Surveys page.");
   return campaign;
 }
 
@@ -94,7 +97,10 @@ function serialiseRun(r, stats = {}) {
       total: stats.total || 0,
       pending: stats.queued || 0,
       held: stats.held || 0,
-      sent: stats.sent || 0,
+      // "sent" = handed to the email provider. In log mode (SURVEY_EMAIL_TRANSPORT=log) an
+      // invitation is processed but nothing leaves the server: counted as notSent, never as sent.
+      sent: (stats.sent || 0) - (stats.notSent || 0),
+      notSent: stats.notSent || 0,
       failed: stats.failed || 0,
       cancelled: stats.cancelled || 0,
       delivered: stats.delivered || 0,
@@ -110,6 +116,7 @@ router.get(
   requirePermission("campaigns:read"),
   ah(async (req, res) => {
     const filter = req.query.status === "archived" ? { status: "archived" } : { status: { $ne: "archived" } };
+    filter.managedFor = null; // automatic survey emails are shown on the Surveys page
     if (SURVEY_TYPES.includes(req.query.type)) filter.surveyType = req.query.type;
     const campaigns = await Campaign.find(filter).sort({ createdAt: -1 }).lean();
 
@@ -178,7 +185,7 @@ router.get(
   "/campaigns/:id",
   requirePermission("campaigns:read"),
   ah(async (req, res) => {
-    const campaign = await loadCampaign(req.params.id);
+    const campaign = await loadCampaign(req.params.id, { allowManaged: true });
     const runs = await CampaignRun.find({ campaign: campaign._id }).sort({ createdAt: -1 }).limit(100).lean();
     const stats = await runStats(runs.map((r) => r._id));
     const audienceSize = await Recipient.countDocuments(recipientFilter(campaign));
@@ -259,6 +266,7 @@ router.post(
   requireRecentAuth,
   ah(async (req, res) => {
     const { newCycle } = parse(z.object({ newCycle: z.boolean().default(false) }), req.body || {});
+    await loadCampaign(req.params.id); // refuses a survey's automatic schedule
     const run = await sendNow(req.params.id, { admin: req.admin, newCycle });
     await audit(req, "campaign.sent_manually", { targetType: "campaign", targetId: req.params.id, details: { run: String(run._id), cycle: run.cycle, queued: run.queued, skippedDuplicates: run.skippedDuplicates } });
     // Start delivery straight away rather than waiting for the next scheduler tick.
@@ -284,7 +292,7 @@ router.post(
   // Sends email to recipients: confirm the password for this action.
   requireRecentAuth,
   ah(async (req, res) => {
-    const campaign = await loadCampaign(req.params.id);
+    const campaign = await loadCampaign(req.params.id, { allowManaged: true });
     const run = await CampaignRun.findOne({ _id: parse(objectId, req.params.runId), campaign: campaign._id });
     if (!run) throw notFound("Run not found.");
     const requeued = await retryFailed(run._id);
@@ -299,7 +307,7 @@ router.get(
   "/campaigns/:id/runs/:runId/invitations",
   requirePermission("campaigns:read"),
   ah(async (req, res) => {
-    const campaign = await loadCampaign(req.params.id);
+    const campaign = await loadCampaign(req.params.id, { allowManaged: true });
     const runId = parse(objectId, req.params.runId);
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = 50;

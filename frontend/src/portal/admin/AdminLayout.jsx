@@ -10,6 +10,7 @@ import {
   Mail,
   Menu,
   ScrollText,
+  SlidersHorizontal,
   Users,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ const NAV = [
     { to: "/admin/analytics", label: "Analytics & reports", icon: BarChart3, perm: "analytics:read" },
   ] },
   { group: "Manage", items: [
+    { to: "/admin/surveys", label: "Surveys", icon: SlidersHorizontal, perm: "analytics:read" },
     { to: "/admin/questions", label: "Questions", icon: ClipboardList, perm: "responses:read" },
     { to: "/admin/recipients", label: "Recipients", icon: Users, perm: "recipients:read" },
     { to: "/admin/campaigns", label: "Email campaigns", icon: Mail, perm: "campaigns:read" },

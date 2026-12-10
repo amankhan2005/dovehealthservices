@@ -5,9 +5,10 @@ import { z } from "zod";
 import { Invitation, Recipient, Response, Survey, SURVEY_TYPES } from "../models/index.js";
 import { ah, badRequest, HttpError, notFound, parse } from "../lib/http.js";
 import { config } from "../config.js";
-import { decrypt, hashToken } from "../lib/crypto.js";
+import { decrypt, emailIndex, hashToken } from "../lib/crypto.js";
 import { publicReadLimiter, submitLimiter } from "../middleware/rateLimits.js";
 import { activeQuestions, createResponse, publicQuestion, validateAnswers, COMMENT_MAX } from "../services/responses.js";
+import { suppress, verifyUnsubscribeToken } from "../services/suppression.js";
 
 const router = express.Router();
 
@@ -27,13 +28,16 @@ function invitationState(inv) {
   return "valid";
 }
 
+// A survey that an admin has switched off (or that doesn't exist yet).
+const inactive = () => new HttpError(404, "This survey isn't open right now. Please check back later.", { code: "SURVEY_INACTIVE" });
+
 router.get(
   "/surveys/:type",
   publicReadLimiter,
   ah(async (req, res) => {
     const type = parse(typeParam, req.params.type);
     const survey = await Survey.findOne({ type }).lean();
-    if (!survey || !survey.active) throw notFound("This survey is not currently available.");
+    if (!survey || !survey.active) throw inactive();
     const questions = await activeQuestions(type);
     res.set("Cache-Control", "no-store");
     res.json({
@@ -45,7 +49,8 @@ router.get(
         privacyNotice: survey.privacyNotice,
         sensitiveConcernsNotice: survey.sensitiveConcernsNotice,
         thankYouMessage: survey.thankYouMessage,
-        allowPublicResponses: survey.allowPublicResponses,
+        // Every active survey is public: anyone with the link can respond (no invitation needed).
+        allowPublicResponses: true,
         commentMaxLength: COMMENT_MAX,
       },
       questions: questions.map((q) => publicQuestion(q, survey)),
@@ -104,7 +109,7 @@ router.post(
     }
 
     const survey = await Survey.findOne({ type }).lean();
-    if (!survey || !survey.active) throw notFound("This survey is not currently available.");
+    if (!survey || !survey.active) throw inactive();
 
     let invitation = null;
     if (body.inviteToken) {
@@ -114,8 +119,12 @@ router.post(
       if (state === "expired") throw new HttpError(410, "This invitation link has expired.");
       if (state !== "valid") throw badRequest("This invitation link is not valid.");
       if (invitation.surveyType !== type) throw badRequest("This invitation is for a different survey.");
-    } else if (!survey.allowPublicResponses) {
-      throw new HttpError(403, "This survey is available by invitation only. Please use the link in your invitation email.");
+    } else if (config.resubmitHours > 0) {
+      // Public link: one response per email address per survey within the window (no accounts).
+      const since = new Date(Date.now() - config.resubmitHours * 3600_000);
+      if (await Response.exists({ surveyType: type, emailHash: emailIndex(body.email), submittedAt: { $gte: since } })) {
+        throw new HttpError(409, "Thank you — we've already received feedback from this email address recently.", { code: "ALREADY_SUBMITTED" });
+      }
     }
 
     const questions = await activeQuestions(type);
@@ -153,6 +162,19 @@ router.post(
 );
 
 // Lightweight health check for monitoring the survey API.
+// "Unsubscribe from survey emails" link in every survey email (signed token, no login).
+router.post(
+  "/unsubscribe",
+  publicReadLimiter,
+  ah(async (req, res) => {
+    const { t } = parse(z.object({ t: z.string().max(300) }), req.body || {});
+    const target = verifyUnsubscribeToken(t);
+    if (!target) throw badRequest("This unsubscribe link isn't valid.");
+    await suppress({ emailHash: target.emailHash, audience: target.audience, reason: "unsubscribed", source: "email-link" });
+    res.json({ ok: true, surveyType: target.audience });
+  })
+);
+
 router.get(
   "/health",
   ah(async (req, res) => {

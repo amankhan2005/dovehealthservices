@@ -10,6 +10,7 @@ import Recipients from "./Recipients";
 import Campaigns, { CampaignDetail } from "./Campaigns";
 import AuditLog from "./AuditLog";
 import Account from "./Account";
+import Surveys from "./Surveys";
 import { useAuth } from "./AuthContext";
 
 function Guard({ perm, children }) {
@@ -26,6 +27,7 @@ export default function AdminRoot() {
           <Route index element={<Guard perm="analytics:read"><Overview /></Guard>} />
           <Route path="responses/:type" element={<Guard perm="responses:read"><Responses /></Guard>} />
           <Route path="analytics" element={<Guard perm="analytics:read"><Analytics /></Guard>} />
+          <Route path="surveys" element={<Guard perm="analytics:read"><Surveys /></Guard>} />
           <Route path="questions" element={<Guard perm="responses:read"><Questions /></Guard>} />
           <Route path="recipients" element={<Guard perm="recipients:read"><Recipients /></Guard>} />
           <Route path="campaigns" element={<Guard perm="campaigns:read"><Campaigns /></Guard>} />

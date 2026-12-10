@@ -66,8 +66,20 @@ export function createApp() {
   ].filter(Boolean);
   const isDev = process.env.NODE_ENV !== "production";
   // Local development servers are allowed only outside production.
-  const isAllowedOrigin = (origin) =>
-    allowedOrigins.includes(origin) || (isDev && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin));
+  const isLocalDev = (origin) => isDev && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin);
+  // Netlify deploys of THIS site only — deploy permalinks (<deploy id>--site), deploy previews
+  // (deploy-preview-N--site) and branch deploys (<branch>--site). netlify.app is a public suffix
+  // and site names are unique, so no other Netlify site can use these hosts.
+  const netlifySite = String(process.env.NETLIFY_SITE_NAME || "dovehealthservices").replace(/[^a-z0-9-]/gi, "");
+  const netlifyDeploy = new RegExp(`^https://[a-z0-9]+(?:-[a-z0-9]+)*--${netlifySite}\\.netlify\\.app$`);
+
+  // Browser calls to the API (public website/survey endpoints): production origins, this
+  // site's Netlify deploys, local development.
+  const isAllowedOrigin = (origin) => allowedOrigins.includes(origin) || netlifyDeploy.test(origin) || isLocalDev(origin);
+  // Super Admin sign-in and dashboard changes: production origins (and local development)
+  // only — never a preview, whose code comes from a branch.
+  const isAdminOrigin = (origin) => allowedOrigins.includes(origin) || isLocalDev(origin);
+  const loggedBlocked = new Set();
 
   app.use(
     cors({
@@ -78,7 +90,11 @@ export function createApp() {
           return callback(null, true);
         }
 
-        console.log("❌ CORS BLOCKED:", origin);
+        // Logged once per origin (not on every request).
+        if (!loggedBlocked.has(origin) && loggedBlocked.size < 200) {
+          loggedBlocked.add(origin);
+          console.log("❌ CORS BLOCKED:", String(origin).slice(0, 200));
+        }
         return callback(null, false);
       },
       credentials: true,
@@ -116,7 +132,7 @@ export function createApp() {
   /* ================= SURVEY PORTAL API ================= */
   // Mounted before the global 10kb body parser: it uses its own parsers and limits.
 
-  app.use("/api/survey", createSurveyRouter({ isAllowedOrigin }));
+  app.use("/api/survey", createSurveyRouter({ isAllowedOrigin: isAdminOrigin }));
 
   /* ================= CSP REPORTS (main website, Report-Only) ================= */
   // Browsers post Content-Security-Policy violation reports here while the main

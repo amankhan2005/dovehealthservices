@@ -29,6 +29,8 @@ const CampaignSchema = new mongoose.Schema(
     lockedBy: { type: String, default: null },
 
     pausedAt: { type: Date, default: null },
+    // Set on the one automatic-email campaign per survey managed from Survey management.
+    managedFor: { type: String, enum: SURVEY_TYPES, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyAdminUser" },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyAdminUser" },
   },
@@ -36,5 +38,6 @@ const CampaignSchema = new mongoose.Schema(
 );
 
 CampaignSchema.index({ status: 1, recurring: 1, nextRunAt: 1 });
+CampaignSchema.index({ managedFor: 1 }, { unique: true, partialFilterExpression: { managedFor: { $type: "string" } } });
 
 export default mongoose.models.SurveyCampaign || mongoose.model("SurveyCampaign", CampaignSchema);

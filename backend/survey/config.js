@@ -76,6 +76,11 @@ export const config = {
   maxSendAttempts: int(env.SURVEY_MAX_SEND_ATTEMPTS, 5),
   sendBatchSize: int(env.SURVEY_SEND_BATCH_SIZE, 50),
   invitationTtlDays: int(env.SURVEY_INVITATION_TTL_DAYS, 30),
+  // Public links: the same email address can submit the same survey once per this many hours
+  // (0 = no limit). Invitation links are single-use regardless.
+  resubmitHours: int(env.SURVEY_RESUBMIT_HOURS, 24),
+  // An address that was sent an individual survey link isn't sent the same link again within this window.
+  linkResendHours: int(env.SURVEY_LINK_RESEND_HOURS, 24),
 
   // Retention: delete survey responses older than N days. 0 = keep (default).
   responseRetentionDays: int(env.SURVEY_RESPONSE_RETENTION_DAYS, 0),

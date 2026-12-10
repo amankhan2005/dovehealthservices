@@ -238,8 +238,9 @@ browsers block it. Instead:
   session records a fingerprint of those values, so changing either ends all sessions. Note that
   `ADMIN_PASS` is also the website content tool's password and `ADMIN_EMAIL` the website's
   notification inbox.
-- **Deploy previews** (`…netlify.app`) proxy to the production API but are not an allowed origin,
-  so the dashboard can't be signed in to from a preview (by design). Test public pages on a
+- **Deploy previews** (`<id>--dovehealthservices.netlify.app`) may call the API's public endpoints
+  (CORS allows only this site's deploys), but are not an allowed origin for sign-in or dashboard
+  changes, so the dashboard can't be signed in to from a preview (by design). Test public pages on a
   preview; test `/admin` on the live domain right after publishing.
 - **Cold starts:** if the Render service is asleep, the first proxied request can exceed Netlify's
   proxy timeout (gateway error); the dashboard retries reads once. An always-on instance avoids it.

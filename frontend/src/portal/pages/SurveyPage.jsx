@@ -206,7 +206,6 @@ export default function SurveyPage() {
 
   if (!valid) return <NotFound />;
 
-  const inviteUsable = !inviteToken || invite?.status === "valid";
   const inviteMismatch = invite?.status === "valid" && invite.surveyType !== type;
 
   function setAnswer(id, value) {
@@ -283,6 +282,20 @@ export default function SurveyPage() {
     );
   }
 
+  if (load.error?.data?.code === "SURVEY_INACTIVE") {
+    return (
+      <div className="mx-auto max-w-2xl px-5 py-16 sm:px-8 sm:py-24" role="status">
+        <Clock className="mb-6 size-12 text-dove" aria-hidden="true" />
+        <span className="eyebrow">{type === "employee" ? "Employee survey" : "Share your feedback"}</span>
+        <h1 className="h-display text-[2rem] sm:text-[2.4rem]">This survey isn't open right now.</h1>
+        <p className="mt-4 text-[16.5px] leading-relaxed text-ink-2">Please check back later. Thank you for wanting to share your feedback with Dove Health.</p>
+        <p className="mt-8 text-[14px] text-muted">
+          Urgent concern? Call our office at (410) 988-2335. In crisis, call or text 988; in an emergency, call 911.
+        </p>
+      </div>
+    );
+  }
+
   if (load.error) {
     return (
       <div className="mx-auto max-w-3xl px-5 py-16 sm:px-8">
@@ -324,13 +337,10 @@ export default function SurveyPage() {
     );
   }
 
-  const blockedByInvite = !survey.allowPublicResponses && (!inviteToken || !inviteUsable || inviteMismatch);
-
   let index = 0;
   return (
     <>
-      {/* Progress (hidden when the invitation-only notice replaces the form) */}
-      {!blockedByInvite && (
+      {/* Progress */}
       <div className="sticky top-0 z-20 border-b border-line bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-4 px-5 py-2.5 sm:px-8">
           <div
@@ -348,7 +358,6 @@ export default function SurveyPage() {
           </span>
         </div>
       </div>
-      )}
 
       <section className="bg-paper">
         <div className="mx-auto max-w-3xl px-5 pb-12 pt-12 sm:px-8 sm:pt-16">
@@ -380,16 +389,11 @@ export default function SurveyPage() {
               : inviteMismatch
                 ? "This invitation is for a different survey."
                 : "This invitation link isn't valid."}{" "}
-            {survey.allowPublicResponses ? "You can still share your feedback below." : "Please use the link from your most recent invitation email."}
+            You can still share your feedback below.
           </Notice>
         )}
 
-        {blockedByInvite ? (
-          <Notice tone="paper" icon={Mail}>
-            This survey is currently available by invitation only. Please use the personal link in your invitation email.
-          </Notice>
-        ) : (
-          <form onSubmit={onSubmit} noValidate>
+        <form onSubmit={onSubmit} noValidate>
             {/* Honeypot — hidden from people and assistive tech */}
             <div aria-hidden="true" className="absolute left-[-10000px] top-auto h-px w-px overflow-hidden">
               <label>
@@ -527,7 +531,6 @@ export default function SurveyPage() {
               </Button>
             </div>
           </form>
-        )}
       </div>
     </>
   );

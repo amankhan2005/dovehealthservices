@@ -264,8 +264,8 @@ describe("startup", () => {
     await Promise.all([ensureSurveyDefaults(), ensureSurveyDefaults(), ensureSurveyDefaults()]);
     assert.equal(await Question.countDocuments({ surveyType: "employee" }), 7);
     assert.equal(await Question.countDocuments({ surveyType: "client" }), 5);
-    // Shipped access settings: employees by invitation only, clients via the direct link.
-    assert.equal((await Survey.findOne({ type: "employee" }).lean()).allowPublicResponses, false);
+    // Both surveys are public by default (anyone with the link can respond).
+    assert.equal((await Survey.findOne({ type: "employee" }).lean()).allowPublicResponses, true);
     assert.equal((await Survey.findOne({ type: "client" }).lean()).allowPublicResponses, true);
   });
 });
