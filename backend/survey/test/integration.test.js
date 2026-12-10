@@ -1,4 +1,4 @@
-import { startTestServer } from "./helpers.js";
+import { ADMIN, startTestServer } from "./helpers.js";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -23,11 +23,11 @@ let t; // test server
 const PASSWORD = "Correct-horse-42-battery";
 const tokens = {};
 
-async function makeAdmin(email, role, contactAccess = false) {
-  await AdminUser.create({ name: email.split("@")[0], email, role, contactAccess, passwordHash: await bcrypt.hash(PASSWORD, 4) });
-  // These suites test features, not re-authentication (session-security.test.js does):
-  // sensitive actions confirm the password automatically, as the dashboard would ask.
-  const session = await t.signIn(email, PASSWORD, { autoReauth: true });
+// One Super Admin, signed in with ADMIN_EMAIL / ADMIN_PASS (no database account to create).
+// Each call is a separate session. These suites test features, not re-authentication
+// (session-security.test.js does): sensitive actions confirm the password automatically.
+async function makeAdmin() {
+  const session = await t.signInAdmin({ autoReauth: true });
   assert.equal(session.status, 200, JSON.stringify(session.data));
   return session;
 }
@@ -71,10 +71,10 @@ before(async () => {
   // (respondent-flow.test.js covers those), so open the employee survey to
   // submissions without an invitation. The shipped default is invitation-only.
   await Survey.updateOne({ type: "employee" }, { $set: { allowPublicResponses: true } });
-  tokens.super = await makeAdmin("owner@dove.test", "super_admin", true);
+  tokens.super = await makeAdmin();
   // Super Admin is the only role; extra accounts check that any Super Admin has full access.
-  tokens.admin2 = await makeAdmin("hr@dove.test", "super_admin");
-  tokens.admin3 = await makeAdmin("second@dove.test", "super_admin");
+  tokens.admin2 = await makeAdmin();
+  tokens.admin3 = await makeAdmin();
 });
 
 after(async () => {
@@ -178,31 +178,38 @@ describe("admin authentication and authorisation", () => {
     assert.equal((await t.api("GET", "/api/survey/admin/overview", { token: `${h}.${p}.forged` })).status, 401);
   });
 
-  test("wrong password is rejected and repeated failures lock the account", async () => {
-    await AdminUser.create({ name: "Lock Test", email: "lock@dove.test", role: "super_admin", passwordHash: await bcrypt.hash(PASSWORD, 4) });
+  test("wrong passwords are rejected and repeated failures lock the account", async () => {
     for (let i = 0; i < 5; i += 1) {
-      const res = await t.api("POST", "/api/survey/auth/login", { body: { email: "lock@dove.test", password: "wrong-password-1" } });
+      const res = await t.api("POST", "/api/survey/auth/login", { body: { email: ADMIN.email, password: "wrong-password-1" } });
       assert.equal(res.status, 401);
     }
-    const locked = await t.api("POST", "/api/survey/auth/login", { body: { email: "lock@dove.test", password: PASSWORD } });
+    const locked = await t.api("POST", "/api/survey/auth/login", { body: { email: ADMIN.email, password: ADMIN.password } });
     assert.equal(locked.status, 423);
     assert.ok(await AuditLog.exists({ action: "auth.login_blocked" }));
+    // Locking ends the admin's sessions; unlock and sign in again for the remaining tests.
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: tokens.super })).status, 401);
+    await AdminUser.updateOne({ email: ADMIN.email }, { $set: { lockedUntil: null, failedLoginCount: 0 } });
+    tokens.super = await makeAdmin();
+    tokens.admin2 = await makeAdmin();
+    tokens.admin3 = await makeAdmin();
   });
 
-  test("one role: every Super Admin has every permission, including contact access", async () => {
+  test("one role: the Super Admin has every permission, including contact access", async () => {
     const me = await t.api("GET", "/api/survey/auth/me", { token: tokens.admin3 });
     assert.equal(me.data.user.role, "super_admin");
-    for (const p of ["responses:read", "responses:delete", "reports:export", "contacts:reveal", "campaigns:manage", "questions:manage", "surveys:manage", "users:manage", "audit:read"]) {
+    assert.equal(me.data.user.email, ADMIN.email);
+    for (const p of ["responses:read", "responses:delete", "reports:export", "contacts:reveal", "campaigns:manage", "questions:manage", "surveys:manage", "audit:read"]) {
       assert.ok(me.data.permissions.includes(p), p);
     }
-    for (const path of ["/users", "/audit", "/recipients?audience=client", "/overview"]) {
+    for (const path of ["/audit", "/recipients?audience=client", "/overview"]) {
       assert.equal((await t.api("GET", `/api/survey/admin${path}`, { token: tokens.admin3 })).status, 200, path);
     }
+    assert.equal((await t.api("GET", "/api/survey/admin/users", { token: tokens.admin3 })).status, 404, "no account management any more");
   });
 
-  test("accounts with a retired role (HR admin, viewer) can't sign in or use an old session", async () => {
-    for (const role of ["hr_admin", "viewer"]) {
-      const email = `retired-${role}@dove.test`;
+  test("database accounts from earlier versions can't sign in or use an old session", async () => {
+    for (const role of ["super_admin", "hr_admin", "viewer"]) {
+      const email = `old-${role}@dove.test`;
       const user = await AdminUser.create({ name: role, email, role, contactAccess: true, passwordHash: await bcrypt.hash(PASSWORD, 4) });
       const login = await t.api("POST", "/api/survey/auth/login", { body: { email, password: PASSWORD } });
       assert.equal(login.status, 401, role);
@@ -211,64 +218,18 @@ describe("admin authentication and authorisation", () => {
       const jti = crypto.randomBytes(18).toString("base64url");
       await AdminSession.create({ user: user._id, tokenId: jti, expiresAt: new Date(Date.now() + 3600_000), lastSeenAt: new Date() });
       const token = jwt.sign({ sub: String(user._id), jti, role }, process.env.SURVEY_JWT_SECRET, { algorithm: "HS256", expiresIn: "1h", audience: "dove-survey-admin", issuer: "dove-survey" });
-      for (const path of ["/overview", "/responses?type=client", "/users"]) {
+      for (const path of ["/overview", "/responses?type=client", "/audit"]) {
         assert.equal((await t.api("GET", `/api/survey/admin${path}`, { token })).status, 401, `${role} ${path}`);
       }
-      assert.equal((await t.api("POST", `/api/survey/admin/responses/${user._id}/reveal-contact`, { token, body: { reason: "test" } })).status, 401);
     }
-    assert.ok(await AuditLog.exists({ action: "auth.login_failed", "details.reason": "role_retired" }));
   });
 
   test("logout revokes the session", async () => {
-    const token = await makeAdmin("temp@dove.test", "super_admin");
+    const token = await makeAdmin();
     assert.equal((await t.api("GET", "/api/survey/auth/me", { token })).status, 200);
     assert.equal((await t.api("POST", "/api/survey/auth/logout", { token })).status, 200);
     assert.equal((await t.api("GET", "/api/survey/auth/me", { token })).status, 401);
-  });
-
-  test("new users must replace their temporary password before using the dashboard", async () => {
-    const created = await t.api("POST", "/api/survey/admin/users", {
-      token: tokens.super,
-      body: { name: "New HR", email: "newhr@dove.test" },
-    });
-    assert.equal(created.status, 201);
-    assert.equal(created.data.user.role, "super_admin");
-    const login = await t.signIn("newhr@dove.test", created.data.temporaryPassword);
-    assert.equal(login.status, 200);
-    const blocked = await t.api("GET", "/api/survey/admin/overview", { token: login });
-    assert.equal(blocked.status, 403);
-    assert.equal(blocked.data.code, "PASSWORD_CHANGE_REQUIRED");
-    const weak = await t.api("POST", "/api/survey/auth/change-password", {
-      token: login,
-      body: { currentPassword: created.data.temporaryPassword, newPassword: "short" },
-    });
-    assert.equal(weak.status, 400);
-    const changed = await t.api("POST", "/api/survey/auth/change-password", {
-      token: login,
-      body: { currentPassword: created.data.temporaryPassword, newPassword: "A-much-better-passphrase-9" },
-    });
-    assert.equal(changed.status, 200);
-    assert.equal((await t.api("GET", "/api/survey/admin/overview", { token: login })).status, 200);
-  });
-
-  test("Super Admins can't deactivate themselves, and roles can't be changed through the API", async () => {
-    const me = (await t.api("GET", "/api/survey/auth/me", { token: tokens.super })).data.user;
-    const self = await t.api("PUT", `/api/survey/admin/users/${me.id}`, { token: tokens.super, body: { name: me.name, active: false } });
-    assert.equal(self.status, 400);
-    const demote = await t.api("PUT", `/api/survey/admin/users/${me.id}`, { token: tokens.super, body: { name: me.name, role: "viewer", active: true } });
-    assert.equal(demote.status, 200);
-    assert.equal(demote.data.user.role, "super_admin");
-    assert.equal((await t.api("GET", "/api/survey/admin/users", { token: tokens.super })).status, 200);
-  });
-
-  test("an account with a retired role gets access only when a Super Admin activates it", async () => {
-    const legacy = await AdminUser.findOne({ email: "retired-viewer@dove.test" });
-    const res = await t.api("PUT", `/api/survey/admin/users/${legacy._id}`, { token: tokens.super, body: { name: "Former viewer", active: true } });
-    assert.equal(res.status, 200);
-    assert.equal(res.data.user.role, "super_admin");
-    assert.ok(await AuditLog.exists({ action: "user.updated", targetId: String(legacy._id), "details.before.role": "viewer", "details.after.role": "super_admin" }));
-    const login = await t.api("POST", "/api/survey/auth/login", { body: { email: "retired-viewer@dove.test", password: PASSWORD } });
-    assert.equal(login.status, 200);
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: tokens.super })).status, 200, "other sessions continue");
   });
 });
 

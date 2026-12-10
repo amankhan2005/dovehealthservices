@@ -10,7 +10,6 @@ import {
   Mail,
   Menu,
   ScrollText,
-  UserCog,
   Users,
   X,
 } from "lucide-react";
@@ -32,7 +31,6 @@ const NAV = [
     { to: "/admin/campaigns", label: "Email campaigns", icon: Mail, perm: "campaigns:read" },
   ] },
   { group: "Administration", items: [
-    { to: "/admin/users", label: "Admin users", icon: UserCog, perm: "users:manage" },
     { to: "/admin/audit", label: "Audit log", icon: ScrollText, perm: "audit:read" },
   ] },
 ];

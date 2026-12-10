@@ -87,7 +87,7 @@ test("themes match on word starts only", () => {
 test("retry backoff grows; Super Admin is the only role with permissions", () => {
   assert.ok(retryDelayMs(2) > retryDelayMs(1));
   const all = permissionsFor({ role: "super_admin" });
-  for (const p of ["contacts:reveal", "users:manage", "audit:read", "reports:export", "campaigns:manage"]) assert.ok(all.includes(p), p);
+  for (const p of ["contacts:reveal", "audit:read", "reports:export", "campaigns:manage"]) assert.ok(all.includes(p), p);
   // Accounts with a retired role get nothing, whatever their old contact-access flag says.
   assert.deepEqual(permissionsFor({ role: "viewer", contactAccess: true }), []);
   assert.deepEqual(permissionsFor({ role: "hr_admin", contactAccess: true }), []);

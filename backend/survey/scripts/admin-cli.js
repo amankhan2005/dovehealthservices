@@ -1,4 +1,4 @@
-// Shared helpers for the admin-account scripts (create-admin.js, seed-admin.js).
+// Shared helpers for the admin scripts (reset-admin-2fa.js).
 // No side effects on import.
 
 import readline from "node:readline";

@@ -20,6 +20,9 @@ process.env.RECEIVER_EMAIL = "receiver@test.invalid";
 process.env.EMPLOYEE_PORTAL_PASSWORD = "employee-portal-test-pass";
 process.env.EMPLOYEE_ACCESS_MAX_FAILS = "5";
 
+// The Super Admin signs in with these (ADMIN_EMAIL / ADMIN_PASS above): no seeded account.
+export const ADMIN = { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASS };
+
 const { MongoMemoryServer } = await import("mongodb-memory-server-core");
 const { SESSION_COOKIE } = await import("../config.js");
 const { default: mongoose } = await import("mongoose");
@@ -88,5 +91,7 @@ export async function startTestServer() {
     return { status: res.status, data, setCookie, value, cookie: `${SESSION_COOKIE}=${value}`, csrf: data.csrfToken, reauthPassword: autoReauth ? password : null };
   }
 
-  return { base, api, signIn, close, mongoUri: mongo.getUri() };
+  const signInAdmin = (opts) => signIn(ADMIN.email, ADMIN.password, opts);
+
+  return { base, api, signIn, signInAdmin, close, mongoUri: mongo.getUri() };
 }

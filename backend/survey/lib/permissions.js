@@ -8,7 +8,7 @@
 export const SUPER_ADMIN_PERMISSIONS = [
   "responses:read", "responses:delete", "analytics:read", "reports:export",
   "questions:manage", "surveys:manage", "recipients:read", "recipients:manage",
-  "campaigns:read", "campaigns:manage", "users:manage", "audit:read",
+  "campaigns:read", "campaigns:manage", "audit:read",
   "contacts:reveal",
 ];
 

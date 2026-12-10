@@ -23,10 +23,10 @@ const PASSWORD = "Audit-passphrase-2026";
 const tokens = {};
 const OID = "0123456789abcdef01234567";
 
-async function login(email, role, contactAccess = false) {
-  await AdminUser.create({ name: email, email, role, contactAccess, passwordHash: await bcrypt.hash(PASSWORD, 4) });
-  // Sensitive actions confirm the password automatically, as the dashboard would ask.
-  return t.signIn(email, PASSWORD, { autoReauth: true });
+// The Super Admin (ADMIN_EMAIL / ADMIN_PASS); each call is a separate session. Sensitive
+// actions confirm the password automatically, as the dashboard would ask.
+async function login() {
+  return t.signInAdmin({ autoReauth: true });
 }
 
 function adminRoutes() {
@@ -64,17 +64,17 @@ before(async () => {
   // (respondent-flow.test.js covers those), so open the employee survey to
   // submissions without an invitation. The shipped default is invitation-only.
   await Survey.updateOne({ type: "employee" }, { $set: { allowPublicResponses: true } });
-  tokens.super = await login("owner@audit.test", "super_admin", true);
+  tokens.super = await login();
   // Super Admin is the only role; extra accounts check that any Super Admin has full access.
-  tokens.admin3 = await login("second@audit.test", "super_admin");
-  tokens.admin2 = await login("hr@audit.test", "super_admin");
+  tokens.admin3 = await login();
+  tokens.admin2 = await login();
 });
 after(async () => t?.close());
 
 describe("API access control (every admin route)", () => {
   test("all admin routes reject requests without a valid session", async () => {
     const routes = adminRoutes();
-    assert.ok(routes.length >= 40, `found ${routes.length} routes`);
+    assert.ok(routes.length >= 35, `found ${routes.length} routes`);
     for (const r of routes) {
       const res = await t.api(r.method, `/api/survey/admin${r.path}`, { body: r.method === "GET" ? undefined : {} });
       assert.equal(res.status, 401, `${r.method} ${r.path} returned ${res.status}`);
@@ -88,7 +88,7 @@ describe("API access control (every admin route)", () => {
     }
   });
 
-  test("accounts with a retired role are refused on every admin route, even with a live session", async () => {
+  test("database accounts from earlier versions are refused on every admin route, even with a live session", async () => {
     for (const role of ["hr_admin", "viewer"]) {
       const user = await AdminUser.create({ name: role, email: `old-${role}@audit.test`, role, contactAccess: true, passwordHash: await bcrypt.hash(PASSWORD, 4) });
       const jti = `legacy-${role}`;

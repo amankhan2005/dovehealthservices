@@ -26,10 +26,7 @@ cp .env.example .env               # then fill in the values below
 npm run survey:gen-secrets         # prints SURVEY_JWT_SECRET / SURVEY_DATA_ENCRYPTION_KEY / SURVEY_DATA_HASH_KEY
 npm run dev                        # http://localhost:10000
 
-# First dashboard account (prompts for a password, min. 12 chars incl. letters + numbers)
-npm run survey:create-admin -- --email you@dovehealthservices.com --name "Your Name"
-# shows the target database and asks you to type "yes"; add --must-change to make a typed
-# password temporary; an existing account is only reset with --reset
+# Dashboard sign-in: set ADMIN_EMAIL and ADMIN_PASS (12+ characters) in .env — no account to create.
 
 # Optional, development only: sample data so the dashboard has something to show.
 # Refuses to run in production or against a non-local database.
@@ -101,29 +98,31 @@ Questions with answers can't change type and are archived rather than deleted.
 
 The dashboard at `/admin` has exactly one role, **Super Admin**, with full access: all employee
 and client responses, full names and emails, analytics and reports, CSV/Excel exports, questions,
-survey and invitation settings, campaigns, admin accounts and the audit log.
+survey and invitation settings, campaigns and the audit log.
 
 Emails are masked in lists by default (`abc***@gmail.com` / `+1 (***) ***-1234`). Revealing a full
 email (a short reason is required) and exporting with full contacts are recorded in the audit log.
 
-**Accounts from the earlier role design** (`hr_admin`, `viewer`) are kept but have no access: they
-can't sign in, and sessions they already had are refused. `npm run survey:migrate-roles` lists them
-(dry run); `-- --apply` deactivates them. Nothing is deleted, `super_admin` accounts are never
-changed, and the script refuses to run if no active super admin exists. A Super Admin can
-re-activate such an account in **Admin accounts**, which makes it a Super Admin.
+**Sign-in credentials come only from the server environment:**
 
-- First production Super Admin: `MONGO_URI=… npm run survey:seed-admin` creates
-  `admin@dovehealthcare.com` ("Dove Health Admin", must change password at first sign-in). It reads
-  only `MONGO_URI` (never `.env`), shows the target and requires typing the database name, asks for
-  the password twice at a hidden prompt, never overwrites an existing account and never prints the
-  password. Other accounts: `-- --email … --name "…"`.
-- Or create the first super admin with `npm run survey:create-admin` (above). After that, add Super
-  Admins in **Dashboard → Super Admin accounts**; each gets a one-time temporary password and must
-  set their own at first sign-in. Keep the number of accounts small.
-- Password policy: 12+ characters with letters and numbers. 5 failed sign-ins lock the account
-  for 15 minutes. Changing or resetting a password signs out other sessions.
-- Lost access to every super admin? Re-run `survey:create-admin -- --email … --name "…" --reset` on the
-  server (Render Shell) for that email; it also turns that account's two-factor sign-in off.
+| Variable | Used for |
+|---|---|
+| `ADMIN_EMAIL` | The Super Admin's sign-in email (case and spaces are ignored). Also the inbox for the main website's contact, enquiry and appointment notifications. |
+| `ADMIN_PASS` | The Super Admin's password, at least 12 characters. Also the website content tool's `x-admin-pass`. |
+
+- Nothing is seeded or created by hand. At the first sign-in the API creates a password-free
+  profile for `ADMIN_EMAIL` in MongoDB (it holds lockout, two-factor and audit references — never
+  the password or a hash of it).
+- If either variable is missing, or `ADMIN_PASS` is shorter than 12 characters, sign-in returns
+  `503` and the server log says which variable to fix (never its value).
+- Changing `ADMIN_PASS` or `ADMIN_EMAIL` and redeploying ends every signed-in session.
+- 5 failed sign-ins (password or 2FA code) lock sign-in for 15 minutes; sign-in is also rate
+  limited per IP.
+- Database accounts from earlier versions (other emails, `hr_admin`/`viewer` roles) are left in
+  place (nothing is deleted) but can't sign in.
+- Lost authenticator: use a recovery code, or run `npm run survey:reset-admin-2fa` in Render Shell
+  (asks you to type the database name; turns two-factor sign-in off for `ADMIN_EMAIL` and ends its
+  sessions).
 
 ## 5. Email provider (Resend)
 
@@ -225,7 +224,7 @@ site, one domain:
   records hourly and logs the purge.
 - **Data-deletion requests:** delete the recipient (Recipients → Delete) and their responses
   (super admin → response → Delete). Both actions are audited.
-- **Routine:** review Super Admin accounts quarterly; review the audit log for
+- **Routine:** rotate `ADMIN_PASS` when people with access change; review the audit log for
   `contact.revealed` and `export.responses` with `includeContacts`; watch campaign history for
   bounces; keep dependencies patched (`npm audit`).
 - **Key rotation:** `SURVEY_JWT_SECRET` can be rotated at any time (signs everyone out). Rotating
@@ -263,7 +262,7 @@ Admin (`/api/survey/admin`, bearer token; permission in brackets):
 `GET /surveys`, `PUT /surveys/:type` [surveys:manage] ·
 `GET/POST /recipients`, `PUT/DELETE /recipients/:id`, `PATCH /recipients/:id/status`, `POST /recipients/import`, `POST /recipients/:id/reveal-contact` ·
 `GET/POST /campaigns`, `GET/PUT /campaigns/:id`, `POST /campaigns/:id/{activate,pause,resume,send,archive}`, `POST /campaigns/preview-audience`, `POST /campaigns/preview-email`, `GET /campaigns/:id/runs/:runId/invitations`, `POST /campaigns/:id/runs/:runId/retry` ·
-`GET/POST /users`, `PUT /users/:id`, `POST /users/:id/reset-password`, `GET /audit` [users:manage / audit:read]
+`GET /audit` [audit:read]
 
 Webhook: `POST /api/survey/webhooks/resend` (Svix signature required).
 

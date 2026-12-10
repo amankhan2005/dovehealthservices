@@ -8,7 +8,6 @@ import Analytics from "./Analytics";
 import Questions from "./Questions";
 import Recipients from "./Recipients";
 import Campaigns, { CampaignDetail } from "./Campaigns";
-import Users from "./Users";
 import AuditLog from "./AuditLog";
 import Account from "./Account";
 import { useAuth } from "./AuthContext";
@@ -31,7 +30,6 @@ export default function AdminRoot() {
           <Route path="recipients" element={<Guard perm="recipients:read"><Recipients /></Guard>} />
           <Route path="campaigns" element={<Guard perm="campaigns:read"><Campaigns /></Guard>} />
           <Route path="campaigns/:id" element={<Guard perm="campaigns:read"><CampaignDetail /></Guard>} />
-          <Route path="users" element={<Guard perm="users:manage"><Users /></Guard>} />
           <Route path="audit" element={<Guard perm="audit:read"><AuditLog /></Guard>} />
           <Route path="account" element={<Account />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />

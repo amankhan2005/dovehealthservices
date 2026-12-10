@@ -73,7 +73,7 @@ export default function Login() {
           <Logo className="mb-10 h-10 w-auto lg:hidden" />
           <span className="eyebrow">Feedback dashboard</span>
           <h1 className="text-[1.8rem] font-semibold tracking-[-0.02em] text-ink">Sign in</h1>
-          <p className="mt-2 text-[14.5px] text-muted">Use the work email your administrator registered for you.</p>
+          <p className="mt-2 text-[14.5px] text-muted">Sign in with the Super Admin email and password.</p>
 
           {auth.notice && (
             <Notice tone="info" className="mt-6">
@@ -125,7 +125,7 @@ export default function Login() {
             </Button>
           </form>
           )}
-          <p className="mt-8 text-[13px] leading-relaxed text-muted">Forgot your password or lost your authenticator? Ask another Super Admin to reset it — resets are logged and give you a one-time temporary password.</p>
+          <p className="mt-8 text-[13px] leading-relaxed text-muted">The Super Admin password is set in the server configuration. Lost your authenticator app? Use one of your recovery codes.</p>
         </div>
       </main>
     </div>

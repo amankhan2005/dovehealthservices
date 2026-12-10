@@ -15,19 +15,36 @@ import net from "node:net";
 import jwt from "jsonwebtoken";
 import { config } from "../config.js";
 
+// Why a signature was or wasn't accepted — shown by the public health check so the
+// set-up can be verified without revealing any secret:
+//   absent             no X-Nf-Sign header (Netlify isn't signing: secret missing in Netlify,
+//                      or the site wasn't redeployed after adding it; or a direct request)
+//   unverifiable       a signature arrived but this API has no SURVEY_PROXY_SECRET
+//   valid              signature verified: the two secrets match
+//   invalid-signature  the secrets differ
+//   expired / wrong-issuer / malformed
+function verifySignature(signature) {
+  if (!signature) return "absent";
+  if (!config.proxySecret) return "unverifiable";
+  try {
+    // The shared-secret HMAC is the proof. A token that names an issuer must name Netlify.
+    const payload = jwt.verify(String(signature), config.proxySecret, { algorithms: ["HS256"], clockTolerance: 60 });
+    if (payload && typeof payload === "object" && payload.iss !== undefined && payload.iss !== "netlify") return "wrong-issuer";
+    return "valid";
+  } catch (err) {
+    if (err?.name === "TokenExpiredError") return "expired";
+    if (/invalid signature/i.test(err?.message || "")) return "invalid-signature";
+    return "malformed";
+  }
+}
+
 export function netlifyProxyContext(req, res, next) {
-  req.viaNetlifyProxy = false;
-  const signature = req.headers["x-nf-sign"];
-  if (config.proxySecret && signature) {
-    try {
-      jwt.verify(String(signature), config.proxySecret, { algorithms: ["HS256"], issuer: "netlify" });
-      req.viaNetlifyProxy = true;
-      const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-      const ip = String(req.headers["x-nf-client-connection-ip"] || "").trim() || forwarded;
-      if (net.isIP(ip)) Object.defineProperty(req, "ip", { value: ip, configurable: true, enumerable: true });
-    } catch {
-      // Invalid or expired signature: treated as a direct request.
-    }
+  req.proxySignature = verifySignature(req.headers["x-nf-sign"]);
+  req.viaNetlifyProxy = req.proxySignature === "valid";
+  if (req.viaNetlifyProxy) {
+    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    const ip = String(req.headers["x-nf-client-connection-ip"] || "").trim() || forwarded;
+    if (net.isIP(ip)) Object.defineProperty(req, "ip", { value: ip, configurable: true, enumerable: true });
   }
   next();
 }

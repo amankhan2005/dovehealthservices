@@ -6,6 +6,7 @@ import { config, validateConfig } from "./config.js";
 import { errorHandler } from "./lib/http.js";
 import { originGuard, requireAdmin, requirePasswordCurrent, requireTwoFactorSetup } from "./middleware/auth.js";
 import { requireNetlifyProxy } from "./middleware/proxy.js";
+import { warnIfMisconfigured } from "./lib/envAdmin.js";
 import { adminLimiter } from "./middleware/rateLimits.js";
 import publicRoutes from "./routes/public.js";
 import authRoutes from "./routes/auth.js";
@@ -34,6 +35,9 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
     );
     return router;
   }
+
+  // Super Admin credentials come from ADMIN_EMAIL / ADMIN_PASS: say so at start-up if missing.
+  warnIfMisconfigured();
 
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");

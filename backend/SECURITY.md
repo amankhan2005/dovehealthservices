@@ -227,12 +227,17 @@ browsers block it. Instead:
 - **CSRF:** state-changing requests need the per-session `X-CSRF-Token` (held in the dashboard's
   memory) and an allowed `Origin`; `Sec-Fetch-Site: cross-site` is refused.
 - **Password per sensitive action:** revealing a contact, exporting full contacts, changing admin
-  accounts, sending/activating/resuming/retrying a campaign and deleting a response each need the
+  sending/activating/resuming/retrying a campaign and deleting a response each need the
   password. `POST /auth/reauth` returns a **single-use** step-up token (2 minutes, bound to the
   session) held only in the memory of the dashboard code that asked — other scripts never see it.
 - **Two-factor sign-in** (authenticator app, RFC 6238), 10 one-time recovery codes, no code
-  replay; `SURVEY_REQUIRE_2FA=true` makes it mandatory. Lost phone: another Super Admin's *Reset
-  password*, or `survey:create-admin --reset`, turns 2FA off for that account (audited).
+  replay; `SURVEY_REQUIRE_2FA=true` makes it mandatory. Lost phone: a recovery code, or
+  `npm run survey:reset-admin-2fa` in Render Shell (audited).
+- **Credentials:** the single Super Admin signs in with `ADMIN_EMAIL` / `ADMIN_PASS` from the server
+  environment (constant-time comparison, never stored, logged or sent to the browser). Each
+  session records a fingerprint of those values, so changing either ends all sessions. Note that
+  `ADMIN_PASS` is also the website content tool's password and `ADMIN_EMAIL` the website's
+  notification inbox.
 - **Deploy previews** (`…netlify.app`) proxy to the production API but are not an allowed origin,
   so the dashboard can't be signed in to from a preview (by design). Test public pages on a
   preview; test `/admin` on the live domain right after publishing.

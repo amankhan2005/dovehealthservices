@@ -1,12 +1,15 @@
 // Super Admin sign-in, sessions, password re-authentication and two-factor sign-in.
 //
-// Sessions: an HttpOnly, SameSite=Strict, Secure cookie set by the API (never
-// returned in a response body, never readable by page scripts) plus a server-side
-// AdminSession record (idle + absolute expiry, revocable). State-changing requests
-// also need the per-session CSRF token (X-CSRF-Token header).
+// Credentials: ONLY the ADMIN_EMAIL / ADMIN_PASS environment variables (lib/envAdmin.js),
+// checked on the server in constant time. Nothing is seeded; MongoDB keeps a password-free
+// profile for that email (created at first sign-in) for sessions, lockout, 2FA and audit.
+//
+// Sessions: an HttpOnly, SameSite=Strict, Secure cookie set by the API (never returned in
+// a response body, never readable by page scripts) plus a server-side AdminSession record
+// (idle + absolute expiry, revocable, tied to the current credentials). State-changing
+// requests also need the per-session CSRF token (X-CSRF-Token header).
 
 import express from "express";
-import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
 import { z } from "zod";
@@ -14,6 +17,7 @@ import { config } from "../config.js";
 import { AdminSession, AdminUser } from "../models/index.js";
 import { ah, badRequest, parse } from "../lib/http.js";
 import { decrypt, encrypt } from "../lib/crypto.js";
+import { checkEnvCredentials, checkEnvPassword, credentialTag, envAdmin, ENV_MANAGED_PASSWORD, warnIfMisconfigured } from "../lib/envAdmin.js";
 import { isSuperAdmin, permissionsFor } from "../lib/permissions.js";
 import { hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, verifyTotp } from "../lib/totp.js";
 import { loginLimiter } from "../middleware/rateLimits.js";
@@ -22,33 +26,15 @@ import { audit, requestMeta } from "../services/audit.js";
 
 const router = express.Router();
 
-export const BCRYPT_ROUNDS = 12;
-// Used to keep timing similar when the email is unknown.
-const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), BCRYPT_ROUNDS);
 const TWO_FACTOR_CHALLENGE_MINUTES = 5;
-const AUTH_FIELDS = "+passwordHash +failedLoginCount +lockedUntil +totpSecretEnc +totpLastStep +recoveryCodeHashes";
-
-export function passwordProblems(password, email = "") {
-  const problems = [];
-  if (typeof password !== "string" || password.length < config.minPasswordLength) {
-    problems.push(`Use at least ${config.minPasswordLength} characters.`);
-  }
-  if (password && password.length > 128) problems.push("Use at most 128 characters.");
-  if (!/[A-Za-z]/.test(password || "") || !/\d/.test(password || "")) problems.push("Include at least one letter and one number.");
-  if (email && password && password.toLowerCase().includes(email.split("@")[0].toLowerCase())) {
-    problems.push("Don't include your email name in the password.");
-  }
-  return problems;
-}
-
-export async function hashPassword(password) {
-  return bcrypt.hash(password, BCRYPT_ROUNDS);
-}
+const AUTH_FIELDS = "+failedLoginCount +lockedUntil +totpSecretEnc +totpLastStep +recoveryCodeHashes";
+const GENERIC = { ok: false, message: "Email or password is incorrect." };
+const NOT_CONFIGURED = { ok: false, code: "ADMIN_NOT_CONFIGURED", message: "Admin sign-in is not available on this server yet." };
 
 function lockedResponse(res) {
   return res.status(423).json({
     ok: false,
-    message: `This account is temporarily locked after repeated failed attempts. Try again in ${config.lockoutMinutes} minutes or ask another Super Admin.`,
+    message: `This account is temporarily locked after repeated failed attempts. Try again in ${config.lockoutMinutes} minutes.`,
   });
 }
 
@@ -70,6 +56,19 @@ async function recordFailure(user) {
   return locked;
 }
 
+// The password-free profile for the environment's admin email: created on first sign-in,
+// always the single super_admin role, active. No password (or hash of it) is stored.
+async function envAdminProfile(email) {
+  return AdminUser.findOneAndUpdate(
+    { email },
+    {
+      $set: { role: "super_admin", active: true, mustChangePassword: false, passwordHash: ENV_MANAGED_PASSWORD },
+      $setOnInsert: { email, name: "Super Admin" },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).select(AUTH_FIELDS);
+}
+
 // Session policy the dashboard shows and acts on. (Named twoFactorPolicy, not
 // twoFactorRequired: that name means "enter your code now" in the login response.)
 function policy(user) {
@@ -79,6 +78,7 @@ function policy(user) {
     reauthMinutes: config.reauthMinutes,
     sessionIdleMinutes: config.sessionIdleMinutes,
     sessionHours: config.sessionHours,
+    credentialsManagedBy: "server",
   };
 }
 
@@ -86,7 +86,7 @@ async function startSession(user, req, res) {
   await AdminUser.updateOne({ _id: user._id }, { $set: { failedLoginCount: 0, lockedUntil: null, lastLoginAt: new Date() } });
   const tokenId = crypto.randomBytes(18).toString("base64url");
   const expiresAt = new Date(Date.now() + config.sessionHours * 3600_000);
-  const session = await AdminSession.create({ user: user._id, tokenId, expiresAt, lastSeenAt: new Date(), ...requestMeta(req) });
+  const session = await AdminSession.create({ user: user._id, tokenId, expiresAt, lastSeenAt: new Date(), credentialTag: credentialTag(), ...requestMeta(req) });
   const token = jwt.sign({ sub: String(user._id), jti: tokenId }, config.jwtSecret, {
     algorithm: "HS256",
     expiresIn: `${config.sessionHours}h`,
@@ -122,7 +122,7 @@ async function checkSecondFactor(user, code) {
 }
 
 const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Enter your work email.").max(254),
+  email: z.string().trim().toLowerCase().email("Enter your email.").max(254),
   password: z.string().min(1, "Enter your password.").max(200),
 });
 
@@ -131,32 +131,28 @@ router.post(
   loginLimiter,
   ah(async (req, res) => {
     const { email, password } = parse(loginSchema, req.body || {});
-    const generic = { ok: false, message: "Email or password is incorrect." };
-
-    const user = await AdminUser.findOne({ email }).select(AUTH_FIELDS);
-    if (!user) {
-      await bcrypt.compare(password, DUMMY_HASH);
-      await audit(req, "auth.login_failed", { details: { reason: "unknown_email" } });
-      return res.status(401).json(generic);
+    if (!warnIfMisconfigured()) {
+      await audit(req, "auth.login_failed", { details: { reason: "not_configured" } });
+      return res.status(503).json(NOT_CONFIGURED);
     }
 
-    if (isLocked(user)) {
-      await audit(req, "auth.login_blocked", { actor: user, details: { reason: "locked" } });
+    const check = checkEnvCredentials(email, password);
+    // Lockout and 2FA live on the admin's profile; it only matters when the email is right.
+    const existing = check.emailOk ? await AdminUser.findOne({ email: check.env.email }).select(AUTH_FIELDS) : null;
+    if (existing && isLocked(existing)) {
+      await audit(req, "auth.login_blocked", { actor: existing, details: { reason: "locked" } });
       return lockedResponse(res);
     }
-
-    const valid = await bcrypt.compare(password, user.passwordHash);
-    // Accounts with a retired role (hr_admin, viewer) are treated as inactive.
-    const allowed = user.active && isSuperAdmin(user);
-    if (!valid || !allowed) {
-      if (!valid) await recordFailure(user);
-      await audit(req, "auth.login_failed", { actor: user, details: { reason: !valid ? "bad_password" : user.active ? "role_retired" : "inactive" } });
-      return res.status(401).json(valid ? { ok: false, message: "This account is not active." } : generic);
+    if (!check.ok) {
+      if (existing) await recordFailure(existing);
+      await audit(req, "auth.login_failed", { actor: existing || undefined, details: { reason: "bad_credentials" } });
+      return res.status(401).json(GENERIC);
     }
 
+    const user = await envAdminProfile(check.env.email);
     if (user.totpEnabled) {
-      // Password is right; a session is only created after the second factor.
-      const challenge = jwt.sign({ sub: String(user._id), purpose: "2fa" }, config.jwtSecret, {
+      // Credentials are right; a session is only created after the second factor.
+      const challenge = jwt.sign({ sub: String(user._id), purpose: "2fa", ct: credentialTag() }, config.jwtSecret, {
         algorithm: "HS256",
         expiresIn: `${TWO_FACTOR_CHALLENGE_MINUTES}m`,
         audience: "dove-survey-2fa",
@@ -173,6 +169,7 @@ router.post(
   loginLimiter,
   ah(async (req, res) => {
     const { challenge, code } = parse(z.object({ challenge: z.string().max(2000), code: z.string().trim().min(6).max(20) }), req.body || {});
+    if (!warnIfMisconfigured()) return res.status(503).json(NOT_CONFIGURED);
     let payload;
     try {
       payload = jwt.verify(challenge, config.jwtSecret, { algorithms: ["HS256"], audience: "dove-survey-2fa", issuer: "dove-survey" });
@@ -180,8 +177,9 @@ router.post(
       return res.status(401).json({ ok: false, code: "CHALLENGE_EXPIRED", message: "That took too long. Please sign in again." });
     }
     const user = await AdminUser.findById(payload.sub).select(AUTH_FIELDS);
-    if (!user || !user.active || !isSuperAdmin(user) || !user.totpEnabled) {
-      return res.status(401).json({ ok: false, message: "Please sign in again." });
+    // The credentials must not have changed since the password step.
+    if (!user || user.email !== envAdmin().email || payload.ct !== credentialTag() || !user.active || !isSuperAdmin(user) || !user.totpEnabled) {
+      return res.status(401).json({ ok: false, code: "CHALLENGE_EXPIRED", message: "Please sign in again." });
     }
     if (isLocked(user)) return lockedResponse(res);
 
@@ -222,7 +220,7 @@ router.get(
   })
 );
 
-// Re-enter the password before each sensitive action (contact reveal/export, admin accounts).
+// Re-enter the password before each sensitive action (contact reveal/export, campaigns…).
 router.post(
   "/reauth",
   loginLimiter,
@@ -231,7 +229,7 @@ router.post(
     const { password } = parse(z.object({ password: z.string().min(1, "Enter your password.").max(200) }), req.body || {});
     const user = await AdminUser.findById(req.admin._id).select(AUTH_FIELDS);
     if (isLocked(user)) return lockedResponse(res);
-    if (!(await bcrypt.compare(password, user.passwordHash))) {
+    if (!checkEnvPassword(password)) {
       const locked = await recordFailure(user);
       await audit(req, "auth.reauth_failed");
       if (locked) {
@@ -250,43 +248,11 @@ router.post(
   })
 );
 
-const changeSchema = z.object({
-  currentPassword: z.string().min(1, "Enter your current password.").max(200),
-  newPassword: z.string().max(200),
-});
-
-router.post(
-  "/change-password",
-  requireAdmin,
-  ah(async (req, res) => {
-    const { currentPassword, newPassword } = parse(changeSchema, req.body || {});
-    const user = await AdminUser.findById(req.admin._id).select("+passwordHash");
-    if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
-      throw badRequest("Your current password is incorrect.", { currentPassword: "Incorrect password." });
-    }
-    const problems = passwordProblems(newPassword, user.email);
-    if (await bcrypt.compare(newPassword, user.passwordHash)) problems.push("Choose a password you haven't used here before.");
-    if (problems.length) throw badRequest(problems.join(" "), { newPassword: problems.join(" ") });
-
-    user.passwordHash = await hashPassword(newPassword);
-    user.passwordChangedAt = new Date();
-    user.mustChangePassword = false;
-    await user.save();
-    // Sign out every other session.
-    await AdminSession.updateMany(
-      { user: user._id, _id: { $ne: req.adminSession._id }, revokedAt: null },
-      { $set: { revokedAt: new Date() } }
-    );
-    await audit(req, "auth.password_changed");
-    res.json({ ok: true, user: user.toSafeJSON() });
-  })
-);
-
 // ---------------------------------------------------------------- two-factor sign-in
 
 async function requirePassword(req, password) {
   const user = await AdminUser.findById(req.admin._id).select(AUTH_FIELDS);
-  if (!(await bcrypt.compare(String(password || ""), user.passwordHash))) {
+  if (!checkEnvPassword(password)) {
     await recordFailure(user);
     throw badRequest("That password is incorrect.", { password: "Incorrect password." });
   }
@@ -342,7 +308,7 @@ router.post(
   "/2fa/disable",
   requireAdmin,
   ah(async (req, res) => {
-    if (config.require2fa) throw badRequest("Two-factor sign-in is required for all Super Admins on this server.");
+    if (config.require2fa) throw badRequest("Two-factor sign-in is required for the Super Admin on this server.");
     const { password, code } = parse(z.object({ password: z.string().max(200), code: z.string().trim().max(20) }), req.body || {});
     const user = await requirePassword(req, password);
     if (!user.totpEnabled) throw badRequest("Two-factor sign-in is not turned on.");

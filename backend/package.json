@@ -9,12 +9,10 @@
     "start": "node server.js",
     "test": "node --test --test-concurrency=1 \"survey/test/*.test.js\"",
     "survey:worker": "node survey/scripts/worker.js",
-    "survey:create-admin": "node survey/scripts/create-admin.js",
     "survey:gen-secrets": "node survey/scripts/gen-secrets.js",
     "survey:seed-demo": "node survey/scripts/seed-demo.js",
     "survey:tick": "node survey/scripts/tick.js",
-    "survey:migrate-roles": "node survey/scripts/migrate-roles.js",
-    "survey:seed-admin": "node survey/scripts/seed-admin.js"
+    "survey:reset-admin-2fa": "node survey/scripts/reset-admin-2fa.js"
   },
   "keywords": [],
   "author": "Zenithcare Service",

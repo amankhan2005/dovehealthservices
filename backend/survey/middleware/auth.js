@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { config, SESSION_COOKIE } from "../config.js";
 import { AdminSession, AdminUser } from "../models/index.js";
 import { can, isSuperAdmin, permissionsFor } from "../lib/permissions.js";
+import { credentialTag, envAdmin, warnIfMisconfigured } from "../lib/envAdmin.js";
 
 const TOUCH_EVERY_MS = 60_000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -115,9 +116,14 @@ export async function requireAdmin(req, res, next) {
       return expired(res);
     }
 
-    // Only active Super Admins; accounts with a retired role are refused even with a live session.
+    // The session must belong to the ADMIN_EMAIL profile and have been issued under the
+    // current ADMIN_EMAIL / ADMIN_PASS: changing either in the server environment ends it.
+    // Database accounts from earlier versions (other emails, retired roles) are refused.
+    if (!warnIfMisconfigured() || !session.credentialTag || session.credentialTag !== credentialTag()) {
+      return expired(res);
+    }
     const user = await AdminUser.findById(payload.sub);
-    if (!user || !user.active || !isSuperAdmin(user)) {
+    if (!user || user.email !== envAdmin().email || !user.active || !isSuperAdmin(user)) {
       return res.status(401).json({ ok: false, message: "This account is not active." });
     }
 

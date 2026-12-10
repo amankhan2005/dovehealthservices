@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Copy, KeyRound, ShieldCheck, Smartphone } from "lucide-react";
+import { Copy, ShieldCheck, Smartphone } from "lucide-react";
 import { api } from "../lib/api";
 import { generateQrMatrix } from "../../components/employee/qrEncoder"; // shared with the website's employee page
 import { useAuth } from "./AuthContext";
@@ -157,54 +156,17 @@ function TwoFactorPanel() {
 }
 
 export default function Account() {
-  const { user, setUser, permissions, policy } = useAuth();
-  const navigate = useNavigate();
-  const toast = useToast();
-  const [form, setForm] = useState({ currentPassword: "", newPassword: "", confirm: "" });
-  const [errors, setErrors] = useState({});
-  const [error, setError] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const forced = user.mustChangePassword;
-
-  async function submit(e) {
-    e.preventDefault();
-    setErrors({});
-    setError(null);
-    if (form.newPassword !== form.confirm) return setErrors({ confirm: "The passwords don't match." });
-    setSaving(true);
-    try {
-      const res = await api.post("/auth/change-password", { currentPassword: form.currentPassword, newPassword: form.newPassword });
-      setUser(res.user);
-      setForm({ currentPassword: "", newPassword: "", confirm: "" });
-      toast("Password changed. Other sessions have been signed out.");
-      if (forced && !policy?.twoFactorSetupRequired) navigate("/admin", { replace: true });
-    } catch (err) {
-      setErrors(err.errors || {});
-      setError(err);
-    } finally {
-      setSaving(false);
-    }
-  }
+  const { user, permissions, policy } = useAuth();
 
   return (
     <>
-      <PageHeader eyebrow="Account" title={forced ? "Set your password" : "Your account"} />
-      {forced && <Notice tone="warn" className="mb-6">You signed in with a temporary password. Choose a new one to continue.</Notice>}
+      <PageHeader eyebrow="Account" title="Your account" />
       <div className="grid gap-6 lg:grid-cols-2">
-        <Panel title="Change password">
-          <form onSubmit={submit} className="space-y-4" noValidate>
-            <Field label={forced ? "Temporary password" : "Current password"} error={errors.currentPassword}>
-              {(p) => <input {...p} type="password" autoComplete="current-password" className="input" value={form.currentPassword} onChange={(e) => setForm({ ...form, currentPassword: e.target.value })} />}
-            </Field>
-            <Field label="New password" error={errors.newPassword} hint="At least 12 characters, with letters and numbers. A short passphrase works well.">
-              {(p) => <input {...p} type="password" autoComplete="new-password" className="input" value={form.newPassword} onChange={(e) => setForm({ ...form, newPassword: e.target.value })} />}
-            </Field>
-            <Field label="Confirm new password" error={errors.confirm}>
-              {(p) => <input {...p} type="password" autoComplete="new-password" className="input" value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} />}
-            </Field>
-            {error && !Object.keys(errors).length && <ErrorState error={error} compact />}
-            <Button type="submit" loading={saving}><KeyRound className="size-4" /> Update password</Button>
-          </form>
+        <Panel title="Sign-in credentials">
+          <div className="space-y-3 text-[14px]">
+            <p>The Super Admin email and password are set in the server configuration on Render, not in this dashboard.</p>
+            <p>To change the password, update it in the Render settings and redeploy: every signed-in session ends automatically.</p>
+          </div>
         </Panel>
         <Panel title="Access">
           <dl className="space-y-3 text-[14px]">
@@ -217,7 +179,7 @@ export default function Account() {
             Showing full contact details, exporting them and changing admin accounts ask for your password each time.
           </p>
         </Panel>
-        {!forced && <TwoFactorPanel />}
+        <TwoFactorPanel />
       </div>
     </>
   );

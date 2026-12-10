@@ -4,6 +4,7 @@ import express from "express";
 import { z } from "zod";
 import { Invitation, Recipient, Response, Survey, SURVEY_TYPES } from "../models/index.js";
 import { ah, badRequest, HttpError, notFound, parse } from "../lib/http.js";
+import { config } from "../config.js";
 import { decrypt, hashToken } from "../lib/crypto.js";
 import { publicReadLimiter, submitLimiter } from "../middleware/rateLimits.js";
 import { activeQuestions, createResponse, publicQuestion, validateAnswers, COMMENT_MAX } from "../services/responses.js";
@@ -156,8 +157,13 @@ router.get(
   "/health",
   ah(async (req, res) => {
     await Response.db.db.admin().ping();
-    // "netlify-signed" confirms the website's proxy is set up correctly (deployment check).
-    res.json({ ok: true, via: req.viaNetlifyProxy ? "netlify-signed" : "direct" });
+    // Deployment check for the website's signed proxy (no secret values are revealed):
+    // via "netlify-signed" = set up correctly; otherwise proxy.signature says why not.
+    res.json({
+      ok: true,
+      via: req.viaNetlifyProxy ? "netlify-signed" : "direct",
+      proxy: { secretConfigured: !!config.proxySecret, signature: req.proxySignature || "absent" },
+    });
   })
 );
 
