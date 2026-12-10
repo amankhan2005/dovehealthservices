@@ -7,7 +7,8 @@ if (!fs.existsSync(heroFolder)) {
   fs.mkdirSync(heroFolder, { recursive: true });
 }
 
-const BASE = process.env.BASE_URL || "https://autismpartner.onrender.com";
+// Public origin of this API, used in hero image URLs (was an unrelated third-party host).
+const BASE = process.env.BASE_URL || "https://dovehealthservices.onrender.com";
 
 /* ====================================================
    GET HERO (Images + Text)

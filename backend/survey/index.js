@@ -4,7 +4,8 @@
 import express from "express";
 import { config, validateConfig } from "./config.js";
 import { errorHandler } from "./lib/http.js";
-import { requireAdmin, requirePasswordCurrent } from "./middleware/auth.js";
+import { originGuard, requireAdmin, requirePasswordCurrent, requireTwoFactorSetup } from "./middleware/auth.js";
+import { requireNetlifyProxy } from "./middleware/proxy.js";
 import { adminLimiter } from "./middleware/rateLimits.js";
 import publicRoutes from "./routes/public.js";
 import authRoutes from "./routes/auth.js";
@@ -21,7 +22,9 @@ import { SchedulerStatus } from "./models/index.js";
 const configProblems = validateConfig();
 export const surveyConfigured = configProblems.length === 0;
 
-export function createSurveyRouter() {
+// isAllowedOrigin: the main app's CORS allow-list, reused to reject state-changing
+// requests sent by browsers on other origins.
+export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
   const router = express.Router();
 
   if (!surveyConfigured) {
@@ -39,10 +42,10 @@ export function createSurveyRouter() {
 
   router.use("/webhooks", express.raw({ type: "*/*", limit: "256kb" }), webhookRoutes);
   router.use("/public", express.json({ limit: "64kb" }), publicRoutes);
-  router.use("/auth", express.json({ limit: "8kb" }), authRoutes);
+  router.use("/auth", requireNetlifyProxy, originGuard(isAllowedOrigin), express.json({ limit: "8kb" }), authRoutes);
 
   const admin = express.Router();
-  admin.use(adminLimiter, express.json({ limit: "2mb" }), requireAdmin, requirePasswordCurrent);
+  admin.use(requireNetlifyProxy, adminLimiter, originGuard(isAllowedOrigin), express.json({ limit: "2mb" }), requireAdmin, requirePasswordCurrent, requireTwoFactorSetup);
   admin.get("/system", async (req, res, next) => {
     try {
       const sources = await SchedulerStatus.find({}).lean();

@@ -41,7 +41,7 @@ const api = (method, p, body) => t.api(method, `/api/survey${p}`, { token, body 
 before(async () => {
   t = await startTestServer();
   await AdminUser.create({ name: "Ops", email: "ops@cron.test", role: "super_admin", passwordHash: await bcrypt.hash("Cron-passphrase-2026", 4) });
-  token = (await t.api("POST", "/api/survey/auth/login", { body: { email: "ops@cron.test", password: "Cron-passphrase-2026" } })).data.token;
+  token = await t.signIn("ops@cron.test", "Cron-passphrase-2026", { autoReauth: true }); // sending campaigns asks for the password
   for (let i = 0; i < 5; i += 1) {
     await api("POST", "/admin/recipients", { audience: "employee", name: `Staff ${"ABCDE"[i]}`, email: `staff${i}@cron.test`, tags: [] });
   }

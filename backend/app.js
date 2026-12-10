@@ -22,11 +22,12 @@ import employeeRoutes from "./routes/employee.routes.js";
 
 // Employee & Client Feedback Survey Portal (served by the main website at /survey and /admin)
 import { createSurveyRouter } from "./survey/index.js";
+import { netlifyProxyContext } from "./survey/middleware/proxy.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// The origin of SURVEY_PUBLIC_URL (e.g. https://dovehealth.com/survey → https://dovehealth.com).
+// The origin of SURVEY_PUBLIC_URL (e.g. https://dovehealthservices.com/survey → https://dovehealthservices.com).
 function originOf(url) {
   try {
     return url ? new URL(url).origin : null;
@@ -48,6 +49,9 @@ export function redactUrl(url) {
 export function createApp() {
   const app = express();
   app.set("trust proxy", 1);
+  // Requests forwarded by Netlify's signed proxy (/api/survey/* on the website's domain):
+  // verify the signature and use the visitor's real IP. Unsigned requests are unaffected.
+  app.use(netlifyProxyContext);
 
   /* ================= CORS (FIRST) ================= */
 
@@ -61,18 +65,16 @@ export function createApp() {
     ...list(process.env.CORS_EXTRA_ORIGINS),
   ].filter(Boolean);
   const isDev = process.env.NODE_ENV !== "production";
+  // Local development servers are allowed only outside production.
+  const isAllowedOrigin = (origin) =>
+    allowedOrigins.includes(origin) || (isDev && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin));
 
   app.use(
     cors({
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
 
-        if (allowedOrigins.includes(origin)) {
-          return callback(null, true);
-        }
-
-        // Local development servers (never in production).
-        if (isDev && /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) {
+        if (isAllowedOrigin(origin)) {
           return callback(null, true);
         }
 
@@ -114,7 +116,33 @@ export function createApp() {
   /* ================= SURVEY PORTAL API ================= */
   // Mounted before the global 10kb body parser: it uses its own parsers and limits.
 
-  app.use("/api/survey", createSurveyRouter());
+  app.use("/api/survey", createSurveyRouter({ isAllowedOrigin }));
+
+  /* ================= CSP REPORTS (main website, Report-Only) ================= */
+  // Browsers post Content-Security-Policy violation reports here while the main
+  // website's policy is in Report-Only mode. Logged in summary form only (no query
+  // strings, no page content), size- and rate-limited.
+
+  app.post(
+    "/api/csp-report",
+    rateLimit({ windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false }),
+    express.json({ type: ["application/csp-report", "application/reports+json", "application/json"], limit: "16kb" }),
+    (req, res) => {
+      const reports = Array.isArray(req.body) ? req.body.map((r) => r?.body || {}) : [req.body?.["csp-report"] || {}];
+      for (const r of reports.slice(0, 10)) {
+        const clean = (v) => String(v || "").split("?")[0].slice(0, 200);
+        console.warn(
+          `[csp-report] directive=${clean(r["violated-directive"] || r.effectiveDirective || r["effective-directive"])}` +
+            ` blocked=${clean(r["blocked-uri"] || r.blockedURL)} page=${clean(r["document-uri"] || r.documentURL)}` +
+            ` source=${clean(r["source-file"] || r.sourceFile)}:${Number(r["line-number"] || r.lineNumber) || 0}`
+        );
+      }
+      res.status(204).end();
+    },
+    // Oversized or malformed reports: answer briefly, never reach the global error handler.
+    // eslint-disable-next-line no-unused-vars
+    (err, req, res, next) => res.status(err.status || err.statusCode || 400).end()
+  );
 
   /* ================= BODY ================= */
 

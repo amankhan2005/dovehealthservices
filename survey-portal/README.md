@@ -15,8 +15,8 @@ deployment and maintenance instructions: **[`backend/survey/README.md`](../backe
 
 ```bash
 npm install
-echo "VITE_API_URL=http://localhost:10000" > .env
-npm run dev      # http://localhost:5174/survey and /admin
+npm run dev      # http://localhost:5174/survey and /admin — /api is proxied to the API on :10000
+                 # (another API address: DEV_API_PROXY=http://localhost:4000 npm run dev)
 npm run build    # production build in dist/
 npm test
 ```

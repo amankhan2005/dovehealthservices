@@ -48,7 +48,7 @@ export const applyNurse = async (req, res) => {
 
     const filePath = path.join(
       process.cwd(),
-      process.env.UPLOAD_DIR,
+      process.env.UPLOAD_DIR || "uploads", // same default as middleware/uploadResume.js
       req.file.filename
     );
 

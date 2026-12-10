@@ -36,7 +36,21 @@ export const config = {
   // Auth
   jwtSecret: env.SURVEY_JWT_SECRET || "",
   sessionHours: int(env.SURVEY_SESSION_HOURS, 8),
-  sessionIdleMinutes: int(env.SURVEY_SESSION_IDLE_MINUTES, 60),
+  sessionIdleMinutes: int(env.SURVEY_SESSION_IDLE_MINUTES, 30),
+  // Revealing full contact details, exporting them and managing admin accounts need
+  // the password re-entered for each action; the one-time confirmation expires after
+  // this many minutes if unused.
+  reauthMinutes: int(env.SURVEY_REAUTH_MINUTES, 2),
+  // When true, Super Admins must set up two-factor sign-in before using the dashboard.
+  require2fa: bool(env.SURVEY_REQUIRE_2FA, false),
+  // Session cookie: HttpOnly, SameSite=Strict, host-only on the API's own domain.
+  // Always Secure in production. SURVEY_DEV_INSECURE_COOKIE=true only for plain-http
+  // local development in browsers that refuse Secure cookies on http://localhost.
+  cookieSecure: isProduction || !bool(env.SURVEY_DEV_INSECURE_COOKIE, false),
+  // Shared secret for Netlify's signed proxy (frontend/netlify.toml: signed = "SURVEY_PROXY_SECRET").
+  // When set, sign-in and dashboard requests must arrive through the Netlify proxy, and the
+  // visitor's IP is taken from Netlify's header (for rate limits and audit logs).
+  proxySecret: env.SURVEY_PROXY_SECRET || "",
   maxLoginAttempts: int(env.SURVEY_MAX_LOGIN_ATTEMPTS, 5),
   lockoutMinutes: int(env.SURVEY_LOCKOUT_MINUTES, 15),
   minPasswordLength: 12,
@@ -68,6 +82,10 @@ export const config = {
   auditRetentionDays: int(env.SURVEY_AUDIT_RETENTION_DAYS, 0),
 };
 
+// "__Host-" cookies must be Secure, Path=/ and have no Domain, so no other
+// subdomain can set or overwrite them.
+export const SESSION_COOKIE = config.cookieSecure ? "__Host-dove_admin_session" : "dove_admin_session";
+
 const KEY_RE = /^[A-Za-z0-9+/]{43}=$/; // 32 bytes, base64
 
 export function validateConfig() {
@@ -81,6 +99,9 @@ export function validateConfig() {
   if (!KEY_RE.test(config.hashKey)) {
     problems.push("SURVEY_DATA_HASH_KEY must be a base64-encoded 32-byte key.");
   }
+  if (config.proxySecret && config.proxySecret.length < 32) {
+    problems.push("SURVEY_PROXY_SECRET must be at least 32 characters (generate it with npm run survey:gen-secrets).");
+  }
   if (!["log", "memory", "resend"].includes(config.emailTransport)) {
     problems.push("SURVEY_EMAIL_TRANSPORT must be one of: log, memory, resend.");
   }
@@ -91,7 +112,7 @@ export function validateConfig() {
     problems.push("SURVEY_PUBLIC_URL must be an https:// URL in production.");
   }
   if (config.isProduction && !/^https:\/\/[^/]+\/survey$/.test(config.publicUrl)) {
-    problems.push("SURVEY_PUBLIC_URL must be the main website's domain followed by /survey (e.g. https://dovehealth.com/survey).");
+    problems.push("SURVEY_PUBLIC_URL must be the main website's domain followed by /survey (e.g. https://dovehealthservices.com/survey).");
   }
   return problems;
 }

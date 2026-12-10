@@ -106,9 +106,10 @@ export default function AdminLayout() {
   const [open, setOpen] = useState(false);
   const [system, setSystem] = useState(null);
 
+  const setupPending = auth.user?.mustChangePassword || auth.policy?.twoFactorSetupRequired;
   useEffect(() => {
-    if (auth.status === "authed" && !auth.user?.mustChangePassword) api.get("/admin/system").then(setSystem).catch(() => {});
-  }, [auth.status, auth.user?.mustChangePassword]);
+    if (auth.status === "authed" && !setupPending) api.get("/admin/system").then(setSystem).catch(() => {});
+  }, [auth.status, setupPending]);
 
   useEffect(() => {
     document.title = "Feedback dashboard · Dove Health";
@@ -122,7 +123,8 @@ export default function AdminLayout() {
     );
   }
   if (auth.status !== "authed") return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
-  if (auth.user.mustChangePassword && location.pathname !== "/admin/account") return <Navigate to="/admin/account" replace />;
+  // A temporary password, or a required two-factor set-up, must be completed first.
+  if (setupPending && location.pathname !== "/admin/account") return <Navigate to="/admin/account" replace />;
 
   return (
     <div className="min-h-dvh bg-[#f7f6f2] lg:pl-64">

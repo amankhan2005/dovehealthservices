@@ -19,7 +19,7 @@ const PASSWORD = "Correct-horse-42-battery";
 before(async () => {
   t = await startTestServer();
   await AdminUser.create({ name: "hr", email: "hr@dove.test", role: "super_admin", passwordHash: await bcrypt.hash(PASSWORD, 4) });
-  hr = (await t.api("POST", "/api/survey/auth/login", { body: { email: "hr@dove.test", password: PASSWORD } })).data.token;
+  hr = await t.signIn("hr@dove.test", PASSWORD, { autoReauth: true }); // sending campaigns asks for the password
 });
 after(async () => {
   await t?.close();

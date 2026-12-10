@@ -21,6 +21,7 @@ process.env.EMPLOYEE_PORTAL_PASSWORD = "employee-portal-test-pass";
 process.env.EMPLOYEE_ACCESS_MAX_FAILS = "5";
 
 const { MongoMemoryServer } = await import("mongodb-memory-server-core");
+const { SESSION_COOKIE } = await import("../config.js");
 const { default: mongoose } = await import("mongoose");
 const { createApp } = await import("../../app.js");
 const { initSurvey } = await import("../index.js");
@@ -39,18 +40,30 @@ export async function startTestServer() {
   });
   const base = `http://127.0.0.1:${server.address().port}`;
 
+  // `token` is either a session from signIn() — sent the way a browser would: the
+  // HttpOnly cookie plus, on state-changing requests, the X-CSRF-Token header — or
+  // a raw string, sent as the session cookie's value (for forged/legacy tokens).
   async function api(method, path, { token, body, headers = {}, raw } = {}) {
+    const session = token && typeof token === "object" ? token : null;
+    const cookie = session ? session.cookie : token ? `${SESSION_COOKIE}=${token}` : null;
     const res = await fetch(`${base}${path}`, {
       method,
       headers: {
         ...(body !== undefined && !raw ? { "Content-Type": "application/json" } : {}),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(cookie ? { Cookie: cookie } : {}),
+        ...(session && method !== "GET" ? { "X-CSRF-Token": session.csrf } : {}),
         ...headers,
       },
       body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined),
     });
     const type = res.headers.get("content-type") || "";
     const data = type.includes("json") ? await res.json() : Buffer.from(await res.arrayBuffer());
+    // Sessions signed in with { autoReauth: true } behave like the dashboard: when the
+    // API asks for the password, confirm it and retry once with the one-time token.
+    if (res.status === 403 && data?.code === "REAUTH_REQUIRED" && session?.reauthPassword && !headers["X-Reauth-Token"]) {
+      const step = await api("POST", "/api/survey/auth/reauth", { token: { ...session, reauthPassword: null }, body: { password: session.reauthPassword } });
+      return api(method, path, { token, body, raw, headers: { ...headers, "X-Reauth-Token": step.data.reauthToken } });
+    }
     return { status: res.status, data, headers: res.headers };
   }
 
@@ -60,5 +73,20 @@ export async function startTestServer() {
     await mongo.stop();
   }
 
-  return { base, api, close, mongoUri: mongo.getUri() };
+  // Signs in (password, then the 2FA code if asked) and returns the browser-side
+  // session: { cookie, value, csrf, data, setCookie }.
+  async function signIn(email, password, { code, autoReauth = false } = {}) {
+    let res = await fetch(`${base}/api/survey/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+    let data = await res.json();
+    if (data.twoFactorRequired) {
+      if (!code) return { status: res.status, data };
+      res = await fetch(`${base}/api/survey/auth/login/2fa`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ challenge: data.challenge, code: typeof code === "function" ? code() : code }) });
+      data = await res.json();
+    }
+    const setCookie = res.headers.get("set-cookie") || "";
+    const value = (setCookie.match(new RegExp(`${SESSION_COOKIE}=([^;]*)`)) || [])[1] || "";
+    return { status: res.status, data, setCookie, value, cookie: `${SESSION_COOKIE}=${value}`, csrf: data.csrfToken, reauthPassword: autoReauth ? password : null };
+  }
+
+  return { base, api, signIn, close, mongoUri: mongo.getUri() };
 }

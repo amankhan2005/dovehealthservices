@@ -27,7 +27,9 @@ npm run survey:gen-secrets         # prints SURVEY_JWT_SECRET / SURVEY_DATA_ENCR
 npm run dev                        # http://localhost:10000
 
 # First dashboard account (prompts for a password, min. 12 chars incl. letters + numbers)
-npm run survey:create-admin -- --email you@dovehealthservices.com --name "Your Name" --role super_admin --contact-access
+npm run survey:create-admin -- --email you@dovehealthservices.com --name "Your Name"
+# shows the target database and asks you to type "yes"; add --must-change to make a typed
+# password temporary; an existing account is only reset with --reset
 
 # Optional, development only: sample data so the dashboard has something to show.
 # Refuses to run in production or against a non-local database.
@@ -50,7 +52,7 @@ All are listed in `backend/.env.example`. Secrets must come from the environment
 | Variable | Required | Purpose |
 |---|---|---|
 | `MONGO_URI` | yes | MongoDB connection string |
-| `SURVEY_PUBLIC_URL` | yes | Main website domain + `/survey`, used in invitation links and allowed by CORS (e.g. `https://dovehealth.com/survey`) |
+| `SURVEY_PUBLIC_URL` | yes | Main website domain + `/survey`, used in invitation links and allowed by CORS (e.g. `https://dovehealthservices.com/survey`) |
 | `SURVEY_JWT_SECRET` | yes | Signs admin session tokens (≥32 chars) |
 | `SURVEY_DATA_ENCRYPTION_KEY` | yes | AES-256-GCM key for contact details. **Back it up separately from the database.** Losing it makes stored emails/phones unreadable |
 | `SURVEY_DATA_HASH_KEY` | yes | Keyed hash used to search/de-duplicate emails without decrypting |
@@ -59,7 +61,10 @@ All are listed in `backend/.env.example`. Secrets must come from the environment
 | `RESEND_WEBHOOK_SECRET` | recommended | Verifies delivery-status webhooks |
 | `SURVEY_PORTAL_ORIGINS` | — | Extra CORS origins, e.g. `https://www.<domain>` if the site is also served on `www` (the origin of `SURVEY_PUBLIC_URL` is allowed automatically) |
 | `SURVEY_SCHEDULER_ENABLED` | — | `true` (default) runs the scheduler inside the web process |
-| `SURVEY_SESSION_HOURS` / `SURVEY_SESSION_IDLE_MINUTES` | — | Absolute (8 h) and idle (60 min) session limits |
+| `SURVEY_SESSION_HOURS` / `SURVEY_SESSION_IDLE_MINUTES` | — | Absolute (8 h) and idle (30 min) session limits |
+| `SURVEY_REAUTH_MINUTES` | — | How long a one-time password confirmation stays usable (2 min) |
+| `SURVEY_REQUIRE_2FA` | — | `true` makes two-factor sign-in mandatory for every Super Admin (default `false`) |
+| `SURVEY_PROXY_SECRET` | production | Shared secret of the website's signed proxy (`/api/survey/*` → Render). Same value in Netlify and Render; sign-in/dashboard then only work through the proxy |
 | `SURVEY_RESPONSE_RETENTION_DAYS` / `SURVEY_AUDIT_RETENTION_DAYS` | — | Automatic deletion after N days; `0` keeps data (default) |
 | `SURVEY_INVITATION_TTL_DAYS` | — | How long an invitation link works (30) |
 | `SURVEY_TIMEZONE` | — | Timezone for daily trend buckets (America/New_York) |
@@ -111,7 +116,8 @@ re-activate such an account in **Admin accounts**, which makes it a Super Admin.
   set their own at first sign-in. Keep the number of accounts small.
 - Password policy: 12+ characters with letters and numbers. 5 failed sign-ins lock the account
   for 15 minutes. Changing or resetting a password signs out other sessions.
-- Lost access to every super admin? Re-run `survey:create-admin` on the server for that email.
+- Lost access to every super admin? Re-run `survey:create-admin -- --email … --name "…" --reset` on the
+  server (Render Shell) for that email; it also turns that account's two-factor sign-in off.
 
 ## 5. Email provider (Resend)
 
@@ -197,10 +203,10 @@ scheduler run has completed in 30 minutes.
    `frontend/dist/survey-app/` (Vite `base: /survey-app/`). Rewrites serve it at `/survey`,
    `/survey/*`, `/admin` and `/admin/*`; every other path is the main website, as before.
    Netlify site settings: base directory `frontend`, publish `frontend/dist`.
-2. `VITE_API_URL` (the Render API origin, already used by the main website) is used by both apps;
-   if unset, the portal build falls back to `https://dovehealthservices.onrender.com`.
-3. `connect-src` in the portal's `Content-Security-Policy` (in `frontend/netlify.toml`) must be
-   the exact API origin; update it together with `VITE_API_URL`.
+2. The portal calls `/api/survey` on the website's own domain; a signed Netlify proxy rule
+   forwards it to Render (no separate API domain, no DNS). Set `SURVEY_PROXY_SECRET` to the same
+   value in Netlify and Render. `VITE_API_URL` is only used by the main website.
+3. The portal's `Content-Security-Policy` allows `connect-src 'self'` only (`frontend/netlify.toml`).
 4. Set `SURVEY_PUBLIC_URL=https://<main domain>/survey` on the API (and the cron job).
 
 ## 8. Backup, retention and maintenance

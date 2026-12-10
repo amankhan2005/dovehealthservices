@@ -4,10 +4,12 @@
 #   /admin/*     Super Admin dashboard  ┘ into dist/survey-app/ by the build command below
 #
 # Netlify site settings: Base directory = frontend, Publish directory = frontend/dist.
-# VITE_API_URL (the Render API origin) is used by both apps.
+# VITE_API_URL (the Render API origin) is used by the main website. The portal calls
+# /api/survey on this same domain, proxied to Render below (no separate API domain).
+# Netlify environment variable SURVEY_PROXY_SECRET must equal Render's (signed proxy).
 
 [build]
-  command = "npm run build && npm --prefix ../survey-portal ci && VITE_API_URL=${VITE_API_URL:-https://dovehealthservices.onrender.com} npm --prefix ../survey-portal run build -- --outDir ../frontend/dist/survey-app --emptyOutDir && test -f dist/survey-app/index.html"
+  command = "npm run build && npm --prefix ../survey-portal ci && npm --prefix ../survey-portal run build -- --outDir ../frontend/dist/survey-app --emptyOutDir && test -f dist/survey-app/index.html"
   publish = "dist"
   # Rebuild when either app changes (the survey portal lives outside the base directory).
   ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../survey-portal"
@@ -44,8 +46,21 @@
   to = "/survey-app/index.html"
   status = 404
 
-# The API is served by Render (VITE_API_URL), never by this site. Without this
-# rule, a mistaken same-origin /api request would get the website's HTML with 200.
+# Survey/dashboard API → Render, on this same origin. The Super Admin session is an
+# HttpOnly, Secure, SameSite=Strict cookie that therefore belongs to dovehealthservices.com
+# (a cookie set by *.onrender.com would be a blocked third-party cookie). "signed" makes
+# Netlify add an X-Nf-Sign JWS (HS256, secret in the SURVEY_PROXY_SECRET environment
+# variable) that the API verifies; only signed requests may use sign-in and the dashboard,
+# and only they may report the visitor's IP (X-Nf-Client-Connection-Ip).
+[[redirects]]
+  from = "/api/survey/*"
+  to = "https://dovehealthservices.onrender.com/api/survey/:splat"
+  status = 200
+  force = true
+  signed = "SURVEY_PROXY_SECRET"
+
+# Any other /api path is served by Render directly (VITE_API_URL), never by this site.
+# Without this rule, a mistaken same-origin /api request would get the website's HTML with 200.
 [[redirects]]
   from = "/api/*"
   to = "/index.html"
@@ -58,10 +73,25 @@
   status = 200
 
 # ---------------------------------------------------------------------------
+# Main website: Content-Security-Policy in REPORT-ONLY mode. Nothing is blocked;
+# browsers report what the policy *would* block to the API (/api/csp-report, shown
+# in the Render logs as "[csp-report]"). Switch the header name to
+# Content-Security-Policy only after the reports show no legitimate violations
+# (see backend/SECURITY.md). Allowed today: the site's own files, Google Fonts,
+# and the API (data and uploaded images). 'unsafe-inline' is for STYLES only: 11
+# components render their own <style> blocks. Scripts stay 'self' only.
+# ---------------------------------------------------------------------------
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://dovehealthservices.onrender.com; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; manifest-src 'self'; worker-src 'self'; report-uri https://dovehealthservices.onrender.com/api/csp-report"
+
+# ---------------------------------------------------------------------------
 # Headers for the survey portal and dashboard only (the main website's headers
 # are unchanged). Listed for both the public paths and /survey-app/* so they
 # apply however the rewrite is matched.
-# connect-src must be the API origin in VITE_API_URL; update both together.
+# connect-src 'self': the portal only talks to /api/survey on this domain (proxied above).
 # HSTS is left to Netlify's default for the domain.
 # ---------------------------------------------------------------------------
 
@@ -73,7 +103,7 @@
     Referrer-Policy = "no-referrer"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
     X-Robots-Tag = "noindex, nofollow"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
   for = "/survey/*"
@@ -84,7 +114,7 @@
     Referrer-Policy = "no-referrer"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
     X-Robots-Tag = "noindex, nofollow"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
   for = "/admin"
@@ -95,7 +125,7 @@
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
     X-Robots-Tag = "noindex, nofollow"
     Cache-Control = "no-store"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
   for = "/admin/*"
@@ -106,7 +136,7 @@
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
     X-Robots-Tag = "noindex, nofollow"
     Cache-Control = "no-store"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
   for = "/survey-app/*"
@@ -115,4 +145,4 @@
     X-Frame-Options = "DENY"
     Referrer-Policy = "no-referrer"
     X-Robots-Tag = "noindex, nofollow"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"

@@ -4,11 +4,12 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig(({ command, mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), "VITE_"), ...process.env };
-  // A production build without an API URL would silently call http://localhost.
+  // The portal calls /api/survey on its own origin (Netlify proxies it to Render in
+  // production). VITE_SURVEY_API_URL is only for set-ups without that proxy.
   if (command === "build" && mode === "production") {
-    const url = env.VITE_API_URL || "";
-    if (!/^https:\/\//.test(url) && !env.ALLOW_INSECURE_API_URL) {
-      throw new Error("VITE_API_URL must be set to the https:// API origin for production builds (e.g. https://api.dovehealthservices.com).");
+    const url = env.VITE_SURVEY_API_URL || "";
+    if (url && !/^https:\/\//.test(url) && !env.ALLOW_INSECURE_API_URL) {
+      throw new Error("VITE_SURVEY_API_URL must be an https:// origin (or unset to use the website's /api/survey proxy).");
     }
   }
   return {
@@ -18,6 +19,10 @@ export default defineConfig(({ command, mode }) => {
     // collide with the main website's files or routes. Dev server: served at /.
     base: command === "build" ? "/survey-app/" : "/",
     plugins: [tailwindcss(), react()],
+    server: {
+      // Same-origin in development too: /api → the local API (cookies stay first-party).
+      proxy: { "/api": { target: env.DEV_API_PROXY || "http://localhost:10000", changeOrigin: false } },
+    },
     build: {
       sourcemap: false,
       rollupOptions: {

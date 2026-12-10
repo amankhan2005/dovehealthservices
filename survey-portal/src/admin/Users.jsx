@@ -95,12 +95,13 @@ export default function Users() {
         {error ? <div className="p-4"><ErrorState error={error} onRetry={reload} /></div> : loading && !data ? <LoadingBlock /> : (
           <div className="overflow-x-auto">
             <table className="table">
-              <thead><tr><th>Name</th><th>Role</th><th>Status</th><th>Last sign-in</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <thead><tr><th>Name</th><th>Role</th><th>Two-factor</th><th>Status</th><th>Last sign-in</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {data.users.map((u) => (
                   <tr key={u.id}>
                     <td><span className="font-semibold text-ink">{u.name}</span>{u.id === me.id && <span className="ml-2 text-[12px] text-muted">(you)</span>}<span className="block text-[12.5px] text-muted">{u.email}</span></td>
                     <td>{isRetired(u) ? <span className="text-muted">Old role — no access</span> : "Super admin"}</td>
+                    <td>{u.twoFactorEnabled ? <Badge tone="success">On</Badge> : <span className="text-muted">Off</span>}</td>
                     <td>{isRetired(u) || !u.active ? <Badge>Inactive</Badge> : u.mustChangePassword ? <Badge tone="warn">Awaiting first sign-in</Badge> : <Badge tone="success" dot>Active</Badge>}</td>
                     <td className="whitespace-nowrap">{fmtDateTime(u.lastLoginAt)}</td>
                     <td className="whitespace-nowrap text-right">
@@ -123,7 +124,7 @@ export default function Users() {
       }} />}
       {temp && <TempPassword value={temp.value} email={temp.email} onClose={() => setTemp(null)} />}
       <ConfirmModal open={!!resetting} onClose={() => setResetting(null)} onConfirm={reset} loading={busy} title="Reset password?" confirmLabel="Reset password">
-        {resetting?.name} will be signed out everywhere and given a one-time temporary password.
+        {resetting?.name} will be signed out everywhere and given a one-time temporary password. Their two-factor sign-in is turned off too (for a lost phone); they set it up again after signing in.
       </ConfirmModal>
     </>
   );

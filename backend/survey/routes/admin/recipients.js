@@ -6,7 +6,7 @@ import { Invitation, Recipient, SURVEY_TYPES } from "../../models/index.js";
 import { ah, badRequest, conflict, escapeRegex, notFound, parse } from "../../lib/http.js";
 import { decrypt, emailIndex, encrypt, normaliseEmail } from "../../lib/crypto.js";
 import { maskEmail, maskPhone, normalisePhone } from "../../lib/mask.js";
-import { requirePermission } from "../../middleware/auth.js";
+import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
 
 const router = express.Router();
@@ -192,6 +192,7 @@ router.delete(
 router.post(
   "/recipients/:id/reveal-contact",
   requirePermission("contacts:reveal"),
+  requireRecentAuth,
   ah(async (req, res) => {
     const reason = z.string().trim().min(3, "Please give a short reason.").max(200).parse(req.body?.reason ?? "");
     const r = await Recipient.findById(req.params.id).select("+emailEnc +phoneEnc audience").lean();

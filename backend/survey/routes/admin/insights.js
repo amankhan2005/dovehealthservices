@@ -6,7 +6,7 @@ import { Response, SURVEY_TYPES } from "../../models/index.js";
 import { ah, escapeRegex, forbidden, notFound, parse } from "../../lib/http.js";
 import { can } from "../../lib/permissions.js";
 import { decrypt, emailIndex } from "../../lib/crypto.js";
-import { requirePermission } from "../../middleware/auth.js";
+import { consumeStepUp, reauthRequired, requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
 import { comparison, overview, parseRange, surveyAnalytics } from "../../services/analytics.js";
 import { analyticsWorkbook, responsesWorkbook, responseTable, toCsv } from "../../services/exports.js";
@@ -133,6 +133,7 @@ router.get(
 router.post(
   "/responses/:id/reveal-contact",
   requirePermission("contacts:reveal"),
+  requireRecentAuth,
   ah(async (req, res) => {
     const reason = z.string().trim().min(3, "Please give a short reason.").max(200).parse(req.body?.reason ?? "");
     const doc = await Response.findById(req.params.id).select("+emailEnc surveyType").lean();
@@ -146,6 +147,7 @@ router.post(
 router.delete(
   "/responses/:id",
   requirePermission("responses:delete"),
+  requireRecentAuth,
   ah(async (req, res) => {
     const doc = await Response.findByIdAndDelete(req.params.id).lean();
     if (!doc) throw notFound("Response not found.");
@@ -199,6 +201,8 @@ router.get(
     if (includeContacts && !can(req.admin, "contacts:reveal")) {
       throw forbidden("Exports with full contact details require Super Admin access.");
     }
+    // Full contact details leave the system in this file: confirm the password first.
+    if (includeContacts && !(await consumeStepUp(req))) return reauthRequired(res);
     const filter = responseFilter(params);
     const filename = `dove-health-${params.type}-responses-${stamp()}.${format}`;
 

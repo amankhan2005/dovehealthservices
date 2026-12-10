@@ -156,7 +156,8 @@ router.get(
   "/health",
   ah(async (req, res) => {
     await Response.db.db.admin().ping();
-    res.json({ ok: true });
+    // "netlify-signed" confirms the website's proxy is set up correctly (deployment check).
+    res.json({ ok: true, via: req.viaNetlifyProxy ? "netlify-signed" : "direct" });
   })
 );
 

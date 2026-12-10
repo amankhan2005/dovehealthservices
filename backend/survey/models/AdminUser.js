@@ -21,6 +21,14 @@ const AdminUserSchema = new mongoose.Schema(
     lockedUntil: { type: Date, default: null, select: false },
     lastLoginAt: { type: Date, default: null },
     passwordChangedAt: { type: Date, default: null },
+    // Two-factor sign-in (TOTP authenticator app). The secret is AES-256-GCM encrypted
+    // with SURVEY_DATA_ENCRYPTION_KEY; recovery codes are stored as hashes only.
+    totpEnabled: { type: Boolean, default: false },
+    totpEnabledAt: { type: Date, default: null },
+    totpSecretEnc: { type: String, default: null, select: false },
+    totpPendingEnc: { type: String, default: null, select: false },
+    totpLastStep: { type: Number, default: -1, select: false },
+    recoveryCodeHashes: { type: [String], default: [], select: false },
   },
   { timestamps: true, collection: "survey_admin_users" }
 );
@@ -33,6 +41,7 @@ AdminUserSchema.methods.toSafeJSON = function toSafeJSON() {
     role: this.role,
     active: this.active,
     mustChangePassword: this.mustChangePassword,
+    twoFactorEnabled: !!this.totpEnabled,
     lastLoginAt: this.lastLoginAt,
     createdAt: this.createdAt,
   };

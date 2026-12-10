@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { Campaign, CampaignRun, Invitation, Recipient, SURVEY_TYPES } from "../../models/index.js";
 import { ah, badRequest, notFound, parse } from "../../lib/http.js";
-import { requirePermission } from "../../middleware/auth.js";
+import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
 import {
   activateCampaign,
@@ -220,6 +220,8 @@ router.put(
 router.post(
   "/campaigns/:id/activate",
   requirePermission("campaigns:manage"),
+  // Sends email to recipients: confirm the password for this action.
+  requireRecentAuth,
   ah(async (req, res) => {
     const { startAt } = parse(z.object({ startAt: z.coerce.date().optional() }), req.body || {});
     const campaign = await activateCampaign(await loadCampaign(req.params.id), { startAt });
@@ -241,6 +243,8 @@ router.post(
 router.post(
   "/campaigns/:id/resume",
   requirePermission("campaigns:manage"),
+  // Sends email to recipients: confirm the password for this action.
+  requireRecentAuth,
   ah(async (req, res) => {
     const { campaign, released } = await resumeCampaign(await loadCampaign(req.params.id));
     await audit(req, "campaign.resumed", { targetType: "campaign", targetId: campaign._id, details: { released, nextRunAt: campaign.nextRunAt } });
@@ -251,6 +255,8 @@ router.post(
 router.post(
   "/campaigns/:id/send",
   requirePermission("campaigns:manage"),
+  // Sends email to recipients: confirm the password for this action.
+  requireRecentAuth,
   ah(async (req, res) => {
     const { newCycle } = parse(z.object({ newCycle: z.boolean().default(false) }), req.body || {});
     const run = await sendNow(req.params.id, { admin: req.admin, newCycle });
@@ -275,6 +281,8 @@ router.post(
 router.post(
   "/campaigns/:id/runs/:runId/retry",
   requirePermission("campaigns:manage"),
+  // Sends email to recipients: confirm the password for this action.
+  requireRecentAuth,
   ah(async (req, res) => {
     const campaign = await loadCampaign(req.params.id);
     const run = await CampaignRun.findOne({ _id: parse(objectId, req.params.runId), campaign: campaign._id });

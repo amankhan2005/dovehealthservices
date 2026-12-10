@@ -201,13 +201,65 @@ change and is not done here.
 **Alternative for images — object storage/CDN** (S3/R2/Cloudinary): needs upload-code changes;
 keep old URLs working by redirecting `/uploads/hero/*` and `/uploads/settings/*` to the bucket.
 
+## 5b. Super Admin sessions (same-origin proxy, no extra domain)
+
+The dashboard (`/admin`) shares its origin with the main website, and the API stays at
+`https://dovehealthservices.onrender.com`. `onrender.com` is on the Public Suffix List, so a
+cookie set by the Render address is a *third-party* cookie for `dovehealthservices.com` and
+browsers block it. Instead:
+
+- **Same-origin proxy:** Netlify forwards `https://dovehealthservices.com/api/survey/*` to Render
+  (`frontend/netlify.toml`). The dashboard only calls its own origin, so the session cookie is a
+  first-party cookie on `dovehealthservices.com`. No DNS change.
+- **Signed proxy:** Netlify signs each forwarded request (`X-Nf-Sign`, HS256 with
+  `SURVEY_PROXY_SECRET`, set to the same value in Netlify and Render). With the secret set, the API
+  accepts sign-in and dashboard requests **only** when correctly signed (direct calls to Render get
+  `403 PROXY_REQUIRED`, even with a valid cookie), and takes the visitor's IP from Netlify's
+  `X-Nf-Client-Connection-Ip` (otherwise all requests would share Netlify's IPs in rate limits and
+  audit logs). Unsigned headers are ignored. Public survey endpoints work either way.
+  Check after deploying: `https://dovehealthservices.com/api/survey/public/health` must show
+  `"via":"netlify-signed"`.
+- **Session cookie** `__Host-dove_admin_session`: `HttpOnly; Secure; SameSite=Strict; Path=/`, no
+  `Domain`, lifetime = `SURVEY_SESSION_HOURS`. Never in a response body or browser storage;
+  bearer tokens are refused. Server-side session: idle `SURVEY_SESSION_IDLE_MINUTES` (default 30),
+  absolute `SURVEY_SESSION_HOURS`; revoked on logout, password change, 2FA change, deactivation,
+  password reset and lockout.
+- **CSRF:** state-changing requests need the per-session `X-CSRF-Token` (held in the dashboard's
+  memory) and an allowed `Origin`; `Sec-Fetch-Site: cross-site` is refused.
+- **Password per sensitive action:** revealing a contact, exporting full contacts, changing admin
+  accounts, sending/activating/resuming/retrying a campaign and deleting a response each need the
+  password. `POST /auth/reauth` returns a **single-use** step-up token (2 minutes, bound to the
+  session) held only in the memory of the dashboard code that asked — other scripts never see it.
+- **Two-factor sign-in** (authenticator app, RFC 6238), 10 one-time recovery codes, no code
+  replay; `SURVEY_REQUIRE_2FA=true` makes it mandatory. Lost phone: another Super Admin's *Reset
+  password*, or `survey:create-admin --reset`, turns 2FA off for that account (audited).
+- **Deploy previews** (`…netlify.app`) proxy to the production API but are not an allowed origin,
+  so the dashboard can't be signed in to from a preview (by design). Test public pages on a
+  preview; test `/admin` on the live domain right after publishing.
+- **Cold starts:** if the Render service is asleep, the first proxied request can exceed Netlify's
+  proxy timeout (gateway error); the dashboard retries reads once. An always-on instance avoids it.
+
+## 5c. Main website Content-Security-Policy (Report-Only)
+
+`frontend/netlify.toml` sends `Content-Security-Policy-Report-Only` for the main website: scripts
+only from the site itself; styles from the site, Google Fonts and inline `<style>` blocks (11
+components use them); fonts from Google; images and API calls to the API only; no frames, plugins
+or form posts elsewhere. Nothing is blocked; browsers report would-be violations to
+`/api/csp-report` (Render logs: `[csp-report] directive=… blocked=… page=…`).
+
+To enforce: watch the logs for 1–2 weeks of real traffic, adjust for any legitimate source, then
+rename the header to `Content-Security-Policy` in `netlify.toml` and redeploy. Reports are sent
+to `https://dovehealthservices.onrender.com/api/csp-report`. Locally, all 16
+main-website routes produced no violations.
+
 ## 6. Remaining risks (known, not fixed here)
 
-- **Same origin as the main website.** The dashboard (`/admin`) now shares an origin with the
-  main website. Its session token is kept in `sessionStorage` (per tab, cleared when the tab
-  closes); any script running on the main website in the same tab could read it. The portal paths
-  have a strict CSP, but the main website has none. Admins should use a dedicated tab for
-  `/admin` and sign out when done; adding a CSP to the main website is recommended.
+- **Same origin as the main website.** While a Super Admin is signed in, a malicious script on
+  the main website (e.g. via a compromised dependency) could still *read* masked dashboard data
+  and make non-sensitive changes (e.g. edit draft questions or campaigns) through the admin's
+  cookie. It can't steal the session, reveal contacts, export contacts, send campaigns, delete
+  responses or create admins (those need the password each time). Full separation needs the
+  dashboard on its own origin. Enforcing the main-website CSP (5c) is the main mitigation.
 
 - SRV redirect advisory until the connection string is switched or Mongoose 9 is adopted.
 - Website admin access is a single shared username/password in environment variables (no

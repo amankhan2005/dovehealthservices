@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { AdminSession, AdminUser, AuditLog } from "../../models/index.js";
 import { ah, badRequest, conflict, escapeRegex, notFound, parse } from "../../lib/http.js";
-import { requirePermission } from "../../middleware/auth.js";
+import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
 import { hashPassword, passwordProblems } from "../auth.js";
 
@@ -39,6 +39,7 @@ const createSchema = z.object({
 router.post(
   "/users",
   requirePermission("users:manage"),
+  requireRecentAuth,
   ah(async (req, res) => {
     const data = parse(createSchema, req.body || {});
     if (await AdminUser.exists({ email: data.email })) throw conflict("An account with this email already exists.");
@@ -58,6 +59,7 @@ router.post(
 router.put(
   "/users/:id",
   requirePermission("users:manage"),
+  requireRecentAuth,
   ah(async (req, res) => {
     const data = parse(
       z.object({ name: z.string().trim().min(2).max(120), active: z.boolean() }),
@@ -92,6 +94,7 @@ router.put(
 router.post(
   "/users/:id/reset-password",
   requirePermission("users:manage"),
+  requireRecentAuth,
   ah(async (req, res) => {
     const user = await AdminUser.findById(req.params.id).select("+passwordHash");
     if (!user) throw notFound("User not found.");
@@ -101,9 +104,15 @@ router.post(
     user.mustChangePassword = true;
     user.passwordChangedAt = new Date();
     await user.save();
-    await AdminUser.updateOne({ _id: user._id }, { $set: { failedLoginCount: 0, lockedUntil: null } });
+    // A reset is also the recovery path for a lost authenticator: two-factor sign-in is
+    // turned off and the person sets it up again after choosing a new password.
+    const hadTwoFactor = !!user.totpEnabled;
+    await AdminUser.updateOne(
+      { _id: user._id },
+      { $set: { failedLoginCount: 0, lockedUntil: null, totpEnabled: false, totpEnabledAt: null, totpSecretEnc: null, totpPendingEnc: null, totpLastStep: -1, recoveryCodeHashes: [] } }
+    );
     await AdminSession.updateMany({ user: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
-    await audit(req, "user.password_reset", { targetType: "admin_user", targetId: user._id });
+    await audit(req, "user.password_reset", { targetType: "admin_user", targetId: user._id, details: { twoFactorReset: hadTwoFactor } });
     res.json({ ok: true, temporaryPassword: tempPassword });
   })
 );

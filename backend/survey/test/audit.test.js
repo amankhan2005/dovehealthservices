@@ -25,7 +25,8 @@ const OID = "0123456789abcdef01234567";
 
 async function login(email, role, contactAccess = false) {
   await AdminUser.create({ name: email, email, role, contactAccess, passwordHash: await bcrypt.hash(PASSWORD, 4) });
-  return (await t.api("POST", "/api/survey/auth/login", { body: { email, password: PASSWORD } })).data.token;
+  // Sensitive actions confirm the password automatically, as the dashboard would ask.
+  return t.signIn(email, PASSWORD, { autoReauth: true });
 }
 
 function adminRoutes() {

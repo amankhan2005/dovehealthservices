@@ -25,9 +25,11 @@ const tokens = {};
 
 async function makeAdmin(email, role, contactAccess = false) {
   await AdminUser.create({ name: email.split("@")[0], email, role, contactAccess, passwordHash: await bcrypt.hash(PASSWORD, 4) });
-  const res = await t.api("POST", "/api/survey/auth/login", { body: { email, password: PASSWORD } });
-  assert.equal(res.status, 200, JSON.stringify(res.data));
-  return res.data.token;
+  // These suites test features, not re-authentication (session-security.test.js does):
+  // sensitive actions confirm the password automatically, as the dashboard would ask.
+  const session = await t.signIn(email, PASSWORD, { autoReauth: true });
+  assert.equal(session.status, 200, JSON.stringify(session.data));
+  return session;
 }
 
 async function getSurvey(type) {
@@ -172,7 +174,7 @@ describe("admin authentication and authorisation", () => {
   test("admin APIs reject missing, malformed and forged tokens", async () => {
     assert.equal((await t.api("GET", "/api/survey/admin/overview")).status, 401);
     assert.equal((await t.api("GET", "/api/survey/admin/overview", { token: "abc" })).status, 401);
-    const [h, p] = tokens.super.split(".");
+    const [h, p] = tokens.super.value.split(".");
     assert.equal((await t.api("GET", "/api/survey/admin/overview", { token: `${h}.${p}.forged` })).status, 401);
   });
 
@@ -204,7 +206,7 @@ describe("admin authentication and authorisation", () => {
       const user = await AdminUser.create({ name: role, email, role, contactAccess: true, passwordHash: await bcrypt.hash(PASSWORD, 4) });
       const login = await t.api("POST", "/api/survey/auth/login", { body: { email, password: PASSWORD } });
       assert.equal(login.status, 401, role);
-      assert.ok(!login.data.token);
+      assert.ok(!login.data.token && !login.data.csrfToken);
       // A session created before the change (e.g. a token still in a browser) is refused too.
       const jti = crypto.randomBytes(18).toString("base64url");
       await AdminSession.create({ user: user._id, tokenId: jti, expiresAt: new Date(Date.now() + 3600_000), lastSeenAt: new Date() });
@@ -231,22 +233,22 @@ describe("admin authentication and authorisation", () => {
     });
     assert.equal(created.status, 201);
     assert.equal(created.data.user.role, "super_admin");
-    const login = await t.api("POST", "/api/survey/auth/login", { body: { email: "newhr@dove.test", password: created.data.temporaryPassword } });
+    const login = await t.signIn("newhr@dove.test", created.data.temporaryPassword);
     assert.equal(login.status, 200);
-    const blocked = await t.api("GET", "/api/survey/admin/overview", { token: login.data.token });
+    const blocked = await t.api("GET", "/api/survey/admin/overview", { token: login });
     assert.equal(blocked.status, 403);
     assert.equal(blocked.data.code, "PASSWORD_CHANGE_REQUIRED");
     const weak = await t.api("POST", "/api/survey/auth/change-password", {
-      token: login.data.token,
+      token: login,
       body: { currentPassword: created.data.temporaryPassword, newPassword: "short" },
     });
     assert.equal(weak.status, 400);
     const changed = await t.api("POST", "/api/survey/auth/change-password", {
-      token: login.data.token,
+      token: login,
       body: { currentPassword: created.data.temporaryPassword, newPassword: "A-much-better-passphrase-9" },
     });
     assert.equal(changed.status, 200);
-    assert.equal((await t.api("GET", "/api/survey/admin/overview", { token: login.data.token })).status, 200);
+    assert.equal((await t.api("GET", "/api/survey/admin/overview", { token: login })).status, 200);
   });
 
   test("Super Admins can't deactivate themselves, and roles can't be changed through the API", async () => {
