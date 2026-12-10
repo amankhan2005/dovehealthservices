@@ -92,8 +92,11 @@ export async function sendSurveyLink(type, { email, name = "" }, admin) {
     throw new HttpError(409, "This address has unsubscribed from survey emails (or bounced), so nothing was sent.", { code: "UNSUBSCRIBED" });
   }
   if (config.linkResendHours > 0) {
+    // Only a link that actually went out (or is going out right now) blocks a repeat. A log-mode
+    // attempt ("not_sent": nothing left the server) or a failed one must not — otherwise the
+    // address couldn't be sent the link for real once email delivery is turned on.
     const since = new Date(Date.now() - config.linkResendHours * 3600_000);
-    if (await LinkDelivery.exists({ surveyType: type, emailHash, status: { $in: ["sending", "sent", "not_sent"] }, createdAt: { $gte: since } })) {
+    if (await LinkDelivery.exists({ surveyType: type, emailHash, status: { $in: ["sending", "sent"] }, createdAt: { $gte: since } })) {
       throw new HttpError(409, `This link was already sent to this address in the last ${config.linkResendHours} hours.`, { code: "ALREADY_SENT" });
     }
   }

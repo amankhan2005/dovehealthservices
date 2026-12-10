@@ -130,6 +130,46 @@ describe("Send survey link (optional, one address)", () => {
     await t.api("PUT", "/api/survey/admin/management/client/active", { token: admin, body: { active: true } });
   });
 
+  test("regression: a log-mode (not sent) or failed attempt doesn't block a real send; a real send does", async () => {
+    config.linkResendHours = 24;
+    const address = "retry.person@example.org";
+    try {
+      config.emailTransport = "log";
+      const first = await sendLink("employee", { email: address });
+      assert.equal(first.status, 201);
+      assert.equal(first.data.delivery.status, "not_sent");
+      const again = await sendLink("employee", { email: address });
+      assert.equal(again.status, 201, `log-mode retry must not be "already sent": ${JSON.stringify(again.data)}`);
+      assert.equal(again.data.delivery.status, "not_sent");
+
+      config.emailTransport = "memory";
+      setTestSendHook(async () => {
+        throw new EmailError("rate_limit_exceeded", { retryable: true });
+      });
+      const failed = await sendLink("employee", { email: address });
+      assert.equal(failed.data.delivery.status, "failed");
+      setTestSendHook(null);
+
+      // Email delivery on: the address can now be sent the link for real…
+      const start = memoryOutbox.length;
+      const real = await sendLink("employee", { email: address });
+      assert.equal(real.status, 201);
+      assert.equal(real.data.delivery.status, "sent");
+      assert.equal(memoryOutbox.length, start + 1);
+      // …and only that real send blocks a repeat within the window.
+      const dup = await sendLink("employee", { email: address });
+      assert.equal(dup.status, 409);
+      assert.equal(dup.data.code, "ALREADY_SENT");
+      assert.equal(memoryOutbox.length, start + 1);
+      const history = (await t.api("GET", "/api/survey/admin/management/employee/history", { token: admin })).data.individual.filter((d) => d.email === "ret***@example.org");
+      assert.deepEqual(history.map((d) => d.status), ["sent", "failed", "not_sent", "not_sent"], "every attempt is recorded, newest first");
+    } finally {
+      config.emailTransport = "memory";
+      config.linkResendHours = 0;
+      setTestSendHook(null);
+    }
+  });
+
   test("with SURVEY_EMAIL_TRANSPORT=log nothing is sent, and it says so", async () => {
     config.emailTransport = "log";
     const start = memoryOutbox.length;
