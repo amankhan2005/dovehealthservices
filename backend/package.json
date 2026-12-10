@@ -13,7 +13,8 @@
     "survey:gen-secrets": "node survey/scripts/gen-secrets.js",
     "survey:seed-demo": "node survey/scripts/seed-demo.js",
     "survey:tick": "node survey/scripts/tick.js",
-    "survey:migrate-roles": "node survey/scripts/migrate-roles.js"
+    "survey:migrate-roles": "node survey/scripts/migrate-roles.js",
+    "survey:seed-admin": "node survey/scripts/seed-admin.js"
   },
   "keywords": [],
   "author": "Zenithcare Service",

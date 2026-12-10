@@ -112,7 +112,12 @@ can't sign in, and sessions they already had are refused. `npm run survey:migrat
 changed, and the script refuses to run if no active super admin exists. A Super Admin can
 re-activate such an account in **Admin accounts**, which makes it a Super Admin.
 
-- Create the first super admin with `npm run survey:create-admin` (above). After that, add Super
+- First production Super Admin: `MONGO_URI=… npm run survey:seed-admin` creates
+  `admin@dovehealthcare.com` ("Dove Health Admin", must change password at first sign-in). It reads
+  only `MONGO_URI` (never `.env`), shows the target and requires typing the database name, asks for
+  the password twice at a hidden prompt, never overwrites an existing account and never prints the
+  password. Other accounts: `-- --email … --name "…"`.
+- Or create the first super admin with `npm run survey:create-admin` (above). After that, add Super
   Admins in **Dashboard → Super Admin accounts**; each gets a one-time temporary password and must
   set their own at first sign-in. Keep the number of accounts small.
 - Password policy: 12+ characters with letters and numbers. 5 failed sign-ins lock the account

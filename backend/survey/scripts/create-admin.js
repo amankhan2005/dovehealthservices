@@ -16,50 +16,14 @@
 
 import "dotenv/config";
 import mongoose from "mongoose";
-import readline from "node:readline";
+import { arg, describeMongoTarget, promptHidden, promptLine } from "./admin-cli.js";
 import { validateConfig } from "../config.js";
 import { AdminUser } from "../models/index.js";
 import { hashPassword, passwordProblems } from "../routes/auth.js";
 import { temporaryPassword } from "../routes/admin/users.js";
 import { AdminSession, AuditLog } from "../models/index.js";
 
-function arg(name) {
-  const i = process.argv.indexOf(`--${name}`);
-  return i > -1 ? process.argv[i + 1] : undefined;
-}
-
-function promptHidden(question) {
-  return new Promise((resolve) => {
-    if (!process.stdin.isTTY) return resolve("");
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    rl._writeToOutput = (s) => {
-      if (s.includes(question)) rl.output.write(s);
-    };
-    rl.question(question, (answer) => {
-      rl.close();
-      process.stdout.write("\n");
-      resolve(answer);
-    });
-  });
-}
-
-// "user:pass@host1:27017,host2:27017/dbname?opts" → { hosts, db } — credentials are dropped.
-export function describeMongoTarget(uri) {
-  const rest = String(uri).replace(/^mongodb(\+srv)?:\/\//, "");
-  const noCreds = rest.includes("@") ? rest.slice(rest.lastIndexOf("@") + 1) : rest;
-  const [hostPart, pathPart = ""] = noCreds.split("/");
-  return { hosts: hostPart.split("?")[0], db: pathPart.split("?")[0] || "(default: test)" };
-}
-
-function promptLine(question) {
-  return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    rl.question(question, (answer) => {
-      rl.close();
-      resolve(answer);
-    });
-  });
-}
+export { describeMongoTarget };
 
 async function main() {
   const problems = validateConfig();
