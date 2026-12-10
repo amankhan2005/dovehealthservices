@@ -28,7 +28,7 @@ export const config = {
 
   // Public URL of the survey portal (main website domain + /survey), used to build
   // invitation links: <publicUrl>/employee?invite=… and <publicUrl>/client?invite=…
-  publicUrl: (env.SURVEY_PUBLIC_URL || "http://localhost:5174/survey").replace(/\/$/, ""),
+  publicUrl: (env.SURVEY_PUBLIC_URL || "http://localhost:5173/survey").replace(/\/$/, ""),
 
   // Browser origins allowed to call the survey API.
   origins: list(env.SURVEY_PORTAL_ORIGINS),

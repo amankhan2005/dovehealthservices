@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The Survey Portal (src/portal) has its own page and stylesheet. */
+@source not "./portal";
 @import "./styles/theme.css";
 
 /* RESET DEFAULT BROWSER SPACING */

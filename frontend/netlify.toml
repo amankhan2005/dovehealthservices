@@ -1,7 +1,7 @@
-# One Netlify site, one domain:
-#   /            main Dove Health website (this folder)
-#   /survey/*    public survey portal   ┐ one separate Vite app (../survey-portal), built
-#   /admin/*     Super Admin dashboard  ┘ into dist/survey-app/ by the build command below
+# One Netlify site, one domain, one Vite project (this folder):
+#   /            main Dove Health website          → index.html  (src/)
+#   /survey/*    public survey portal              ┐ portal.html (src/portal/)
+#   /admin/*     Super Admin dashboard             ┘
 #
 # Netlify site settings: Base directory = frontend, Publish directory = frontend/dist.
 # VITE_API_URL (the Render API origin) is used by the main website. The portal calls
@@ -9,41 +9,39 @@
 # Netlify environment variable SURVEY_PROXY_SECRET must equal Render's (signed proxy).
 
 [build]
-  command = "npm run build && npm --prefix ../survey-portal ci && npm --prefix ../survey-portal run build -- --outDir ../frontend/dist/survey-app --emptyOutDir && test -f dist/survey-app/index.html"
+  command = "npm run build"
   publish = "dist"
-  # Rebuild when either app changes (the survey portal lives outside the base directory).
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../survey-portal"
 
 # ---------------------------------------------------------------------------
 # Routing — rules are matched top to bottom; the first match wins. Files that
-# exist (e.g. /survey-app/assets/*.js, /favicon.ico) are always served as-is.
+# exist (e.g. /assets/*.js, /favicon.ico) are always served as-is.
 # ---------------------------------------------------------------------------
 
-# Survey portal and Super Admin dashboard → the portal app (client-side routing).
+# Survey portal and Super Admin dashboard → portal.html (client-side routing inside).
 [[redirects]]
   from = "/survey"
-  to = "/survey-app/index.html"
+  to = "/portal.html"
   status = 200
 
 [[redirects]]
   from = "/survey/*"
-  to = "/survey-app/index.html"
+  to = "/portal.html"
   status = 200
 
 [[redirects]]
   from = "/admin"
-  to = "/survey-app/index.html"
+  to = "/portal.html"
   status = 200
 
 [[redirects]]
   from = "/admin/*"
-  to = "/survey-app/index.html"
+  to = "/portal.html"
   status = 200
 
-# A missing portal asset is a real 404, not the website's HTML.
+# A missing build file (e.g. an old chunk after a deploy) is a real 404, not a page's HTML.
 [[redirects]]
-  from = "/survey-app/*"
-  to = "/survey-app/index.html"
+  from = "/assets/*"
+  to = "/index.html"
   status = 404
 
 # Survey/dashboard API → Render, on this same origin. The Super Admin session is an
@@ -89,7 +87,7 @@
 
 # ---------------------------------------------------------------------------
 # Headers for the survey portal and dashboard only (the main website's headers
-# are unchanged). Listed for both the public paths and /survey-app/* so they
+# are unchanged). Listed for both the public paths and /portal.html so they
 # apply however the rewrite is matched.
 # connect-src 'self': the portal only talks to /api/survey on this domain (proxied above).
 # HSTS is left to Netlify's default for the domain.
@@ -139,7 +137,7 @@
     Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
-  for = "/survey-app/*"
+  for = "/portal.html"
   [headers.values]
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"

@@ -1,4 +1,6 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+/* Only the portal's own files (portal.html loads this stylesheet, never the website's). */
+@source "./";
 
 /* Dove Health design tokens (shared values with the main website's theme.css):
    flat surfaces, hairline rules, Inter, brand navy for action. */

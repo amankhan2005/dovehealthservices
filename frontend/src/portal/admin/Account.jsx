@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Copy, KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { api } from "../lib/api";
-import { generateQrMatrix } from "../lib/qr";
+import { generateQrMatrix } from "../../components/employee/qrEncoder"; // shared with the website's employee page
 import { useAuth } from "./AuthContext";
 import { PageHeader } from "./AdminLayout";
 import { Badge, Button, ErrorState, Field, Notice, Panel, useToast } from "../components/ui";

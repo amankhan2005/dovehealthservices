@@ -11,7 +11,7 @@ import { runSchedulerTick } from "../services/scheduler.js";
 import { ensureSurveyDefaults } from "../services/defaults.js";
 import { parseRange, zonedDayStart } from "../services/analytics.js";
 import { redactUrl } from "../../app.js";
-import { parseCsv } from "../../../survey-portal/src/lib/csv.js";
+import { parseCsv } from "../../../frontend/src/portal/lib/csv.js";
 import insightRoutes from "../routes/admin/insights.js";
 import questionRoutes from "../routes/admin/questions.js";
 import recipientRoutes from "../routes/admin/recipients.js";

@@ -4,7 +4,7 @@ Implementation of *Dove_Health_Feedback_Portal_Proposal_Enhanced.pdf*.
 
 | Part | Where | Deploys to |
 |---|---|---|
-| Survey website + Super Admin dashboard (React 19, Tailwind 4, Vite) | `survey-portal/` | The main website's domain: `/survey/*` (public) and `/admin/*` (dashboard), built into the main Netlify site (`frontend/netlify.toml`) |
+| Survey website + Super Admin dashboard (React 19, Tailwind 4, Vite) | `frontend/src/portal/` (page `frontend/portal.html`), part of the main website's Vite project | The main website's domain: `/survey/*` (public) and `/admin/*` (dashboard), built into the main Netlify site (`frontend/netlify.toml`) |
 | Survey API, scheduler, email (Express, MongoDB) | `backend/survey/`, mounted at `/api/survey` by the existing `backend/` server | The existing API host |
 
 The existing website (`frontend/`) and its API routes are unchanged. The survey API returns
@@ -35,11 +35,11 @@ npm run survey:create-admin -- --email you@dovehealthservices.com --name "Your N
 # Refuses to run in production or against a non-local database.
 npm run survey:seed-demo
 
-# Website + dashboard
-cd ../survey-portal
+# Website + survey portal + dashboard (one Vite project)
+cd ../frontend
 npm install
-echo "VITE_API_URL=http://localhost:10000" > .env
-npm run dev                        # http://localhost:5174, dashboard at /admin
+npm run dev                        # website at /, survey at /survey, dashboard at /admin
+                                   # (/api/survey is proxied to the API on :10000)
 ```
 
 On first start the API creates the two survey definitions and the default questions from the
@@ -69,7 +69,8 @@ All are listed in `backend/.env.example`. Secrets must come from the environment
 | `SURVEY_INVITATION_TTL_DAYS` | — | How long an invitation link works (30) |
 | `SURVEY_TIMEZONE` | — | Timezone for daily trend buckets (America/New_York) |
 
-Frontend (`survey-portal/.env`): `VITE_API_URL` — the API base URL, no trailing slash.
+Frontend (`frontend/.env`): `VITE_API_URL` — the API base URL used by the main website. The portal
+calls `/api/survey` on its own origin (Netlify proxy in production, Vite dev proxy locally).
 
 ## 3. Database
 
@@ -197,12 +198,12 @@ scheduler run has completed in 30 minutes.
 4. Create the first super admin (section 4), sign in, review questions and privacy wording.
 5. Health check: `GET /api/survey/public/health`.
 
-**Website (`survey-portal/`)** — served by the **main website's Netlify site** on the same domain
-(no separate site or subdomain):
-1. `frontend/netlify.toml` builds the main website, then builds the portal into
-   `frontend/dist/survey-app/` (Vite `base: /survey-app/`). Rewrites serve it at `/survey`,
-   `/survey/*`, `/admin` and `/admin/*`; every other path is the main website, as before.
-   Netlify site settings: base directory `frontend`, publish `frontend/dist`.
+**Website (`frontend/`, survey portal in `frontend/src/portal/`)** — one Vite project, one Netlify
+site, one domain:
+1. `npm run build` builds two pages: `index.html` (main website) and `portal.html` (survey portal
+   and dashboard). `frontend/netlify.toml` serves `portal.html` for `/survey`, `/survey/*`, `/admin`
+   and `/admin/*`; every other path is the main website, as before. Each page loads only its own
+   code and CSS. Netlify site settings: base directory `frontend`, publish `frontend/dist`.
 2. The portal calls `/api/survey` on the website's own domain; a signed Netlify proxy rule
    forwards it to Render (no separate API domain, no DNS). Set `SURVEY_PROXY_SECRET` to the same
    value in Netlify and Render. `VITE_API_URL` is only used by the main website.
@@ -265,7 +266,7 @@ Webhook: `POST /api/survey/webhooks/resend` (Svix signature required).
 
 ```bash
 cd backend && npm test          # unit + end-to-end API tests against an in-memory MongoDB
-cd survey-portal && npm test    # CSV import parser
+cd frontend && npm test         # website chat engine + portal CSV import parser
 ```
 
 The backend suite covers submissions and validation, data separation, authentication, lockout and
