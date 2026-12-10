@@ -17,7 +17,7 @@ export default function Login() {
 
   if (auth.status === "authed") return <Navigate to={location.state?.from || "/admin"} replace />;
 
-  const go = (user) => navigate(user.mustChangePassword ? "/admin/account" : location.state?.from || "/admin", { replace: true });
+  const go = () => navigate(location.state?.from || "/admin", { replace: true });
 
   async function submit(e) {
     e.preventDefault();
@@ -56,22 +56,30 @@ export default function Login() {
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1fr_minmax(480px,560px)]">
-      <aside className="relative hidden flex-col justify-between bg-night p-12 text-white/75 lg:flex">
-        <Logo reversed className="h-11 w-auto self-start" />
-        <div>
-          <span className="eyebrow text-[#9fbad6]">Super Admin</span>
-          <p className="max-w-[22ch] text-[2.4rem] font-semibold leading-[1.1] tracking-[-0.03em] text-white">Listen to your people. Improve continuously.</p>
-          <p className="mt-5 max-w-[46ch] text-[15px] leading-relaxed">
-            Review employee and client feedback, track satisfaction every 15 days, and manage survey invitations — in one restricted-access dashboard.
+      <aside className="relative hidden flex-col justify-between overflow-hidden bg-[#0b1020] p-12 text-slate-300 lg:flex">
+        <div className="pointer-events-none absolute -left-24 -top-24 size-[28rem] rounded-full bg-indigo-600/30 blur-3xl anim-float" aria-hidden="true" />
+        <div className="pointer-events-none absolute -bottom-32 right-0 size-[26rem] rounded-full bg-fuchsia-600/20 blur-3xl anim-float" style={{ animationDelay: "-4s" }} aria-hidden="true" />
+        <Logo reversed className="relative h-11 w-auto self-start" />
+        <div className="relative">
+          <span className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-indigo-200">
+            <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" /> Super Admin
+          </span>
+          <p className="max-w-[20ch] text-[2.6rem] font-semibold leading-[1.08] tracking-[-0.035em] text-white">
+            Listen to your people. <span className="bg-linear-to-r from-indigo-300 via-fuchsia-300 to-amber-200 bg-clip-text text-transparent">Improve continuously.</span>
           </p>
+          <ul className="mt-8 space-y-3 text-[14.5px]">
+            {["Employee and client feedback in one place", "Appointment enquiries from the website", "Every sensitive action is audit-logged"].map((t) => (
+              <li key={t} className="flex items-center gap-3"><span className="grid size-6 place-items-center rounded-full bg-white/10 text-emerald-300">✓</span>{t}</li>
+            ))}
+          </ul>
         </div>
-        <p className="text-[12.5px] text-white/55">Authorized Dove Health staff only. Activity in this dashboard is logged.</p>
+        <p className="relative text-[12.5px] text-slate-500">Authorized Dove Health staff only. Activity in this dashboard is logged.</p>
       </aside>
 
       <main className="flex items-center justify-center px-5 py-12 sm:px-10">
-        <div className="w-full max-w-sm">
+        <div className="anim-fade-up w-full max-w-sm rounded-3xl border border-line/80 bg-white/90 p-7 shadow-[0_30px_60px_-35px_rgba(15,23,42,0.35)] backdrop-blur sm:p-8">
           <Logo className="mb-10 h-10 w-auto lg:hidden" />
-          <span className="eyebrow">Feedback dashboard</span>
+          <span className="eyebrow">Dove Health admin</span>
           <h1 className="text-[1.8rem] font-semibold tracking-[-0.02em] text-ink">Sign in</h1>
           <p className="mt-2 text-[14.5px] text-muted">Sign in with the Super Admin email and password.</p>
 

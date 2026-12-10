@@ -1,27 +1,85 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, Clock, LifeBuoy, LockKeyhole, Mail } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, CheckCircle2, Clock, LifeBuoy, ListChecks, LockKeyhole, Mail, MessageSquareText, UserRound, UserX } from "lucide-react";
 import { api } from "../lib/api";
 import { Button, ErrorState, Notice, Skeleton } from "../components/ui";
 import NotFound from "./NotFound";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+// Visual tone per survey: employee = Dove navy, client = warm terracotta. Both meet WCAG AA
+// for white text on the selected states.
+const TONES = {
+  employee: {
+    grad: "from-[#0b4077] to-[#1f5f9e]",
+    soft: "bg-[#eef3f8]",
+    text: "text-[#0b4077]",
+    border: "border-[#0b4077]",
+    hover: "hover:border-[#1f5f9e]",
+    hero: "from-[#e8f0f9] via-[#f5f8fc] to-white",
+    blobA: "bg-[#9ec2e6]/50",
+    blobB: "bg-[#c7d7f5]/60",
+  },
+  client: {
+    grad: "from-[#8a3f1c] to-[#b4592c]",
+    soft: "bg-[#fbf1ea]",
+    text: "text-[#8a3f1c]",
+    border: "border-[#b4592c]",
+    hover: "hover:border-[#b4592c]",
+    hero: "from-[#fbefe6] via-[#fdf8f4] to-white",
+    blobA: "bg-[#f3c6a8]/55",
+    blobB: "bg-[#f6dcc2]/60",
+  },
+};
+
+// Fades a block in as it scrolls into view. Shows everything at once with reduced motion,
+// without IntersectionObserver, or after a short fallback delay.
+function useReveal() {
+  const ref = useRef(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    if (typeof IntersectionObserver === "undefined" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setShown(true);
+      return undefined;
+    }
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setShown(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "0px 0px -6% 0px" }
+    );
+    io.observe(el);
+    const fallback = setTimeout(() => setShown(true), 4000);
+    return () => {
+      io.disconnect();
+      clearTimeout(fallback);
+    };
+  }, []);
+  return [ref, shown];
+}
+
 // ---------------------------------------------------------------- inputs
 
-function RatingScale({ question, value, onChange, error }) {
+function RatingScale({ question, value, onChange, error, tone }) {
   const labels = question.ratingLabels || ["1", "2", "3", "4", "5"];
   const name = `q-${question.id}`;
   return (
     <div>
-      <div role="radiogroup" aria-labelledby={`${name}-label`} aria-describedby={error ? `${name}-err` : undefined} className="grid grid-cols-5 gap-1.5 sm:gap-2">
+      <div role="radiogroup" aria-labelledby={`${name}-label`} aria-describedby={error ? `${name}-err` : undefined} className="grid grid-cols-5 gap-1.5 sm:gap-2.5">
         {[1, 2, 3, 4, 5].map((n) => {
           const selected = value === n;
           return (
             <label
               key={n}
-              className={`group relative flex min-h-14 cursor-pointer flex-col items-center justify-center rounded-md border px-1 py-2.5 text-center transition-colors sm:min-h-[92px] sm:px-2 ${
-                selected ? "border-brand bg-brand text-white" : "border-line-strong bg-white text-ink hover:border-brand hover:bg-mist"
+              className={`group relative flex min-h-16 cursor-pointer flex-col items-center justify-center rounded-xl border px-1 py-3 text-center transition-all duration-200 sm:min-h-[100px] sm:px-2 ${
+                selected
+                  ? `anim-pop -translate-y-0.5 border-transparent bg-linear-to-br ${tone.grad} text-white shadow-lg`
+                  : `border-line-strong bg-white text-ink hover:-translate-y-0.5 hover:shadow-md ${tone.hover}`
               }`}
             >
               <input
@@ -33,9 +91,9 @@ function RatingScale({ question, value, onChange, error }) {
                 className="peer sr-only"
                 aria-label={`${n} — ${labels[n - 1]}`}
               />
-              <span className="text-[19px] font-semibold leading-none sm:text-[22px]">{n}</span>
+              <span className="text-[20px] font-semibold leading-none sm:text-[24px]">{n}</span>
               <span className={`mt-2 hidden text-[12.5px] leading-tight sm:block ${selected ? "text-white/90" : "text-muted"}`}>{labels[n - 1]}</span>
-              <span className="pointer-events-none absolute inset-0 rounded-md peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand" />
+              <span className="pointer-events-none absolute inset-0 rounded-xl peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand" />
             </label>
           );
         })}
@@ -46,7 +104,7 @@ function RatingScale({ question, value, onChange, error }) {
         <span>5 · {labels[4]}</span>
       </div>
       {value ? (
-        <p className="mt-1.5 text-[13px] font-medium text-brand sm:hidden" aria-hidden="true">
+        <p className={`mt-1.5 text-[13px] font-medium sm:hidden ${tone.text}`} aria-hidden="true">
           You chose {value} — {labels[value - 1]}
         </p>
       ) : null}
@@ -54,7 +112,7 @@ function RatingScale({ question, value, onChange, error }) {
   );
 }
 
-function ChoiceGroup({ question, value, onChange, multiple }) {
+function ChoiceGroup({ question, value, onChange, multiple, tone }) {
   const name = `q-${question.id}`;
   const selected = multiple ? value || [] : value;
   const toggle = (v) => {
@@ -67,15 +125,15 @@ function ChoiceGroup({ question, value, onChange, multiple }) {
     <div
       role={multiple ? "group" : "radiogroup"}
       aria-labelledby={`${name}-label`}
-      className={`grid gap-2 ${question.options.length > 5 ? "sm:grid-cols-2" : ""}`}
+      className={`grid gap-2.5 ${question.options.length > 5 ? "sm:grid-cols-2" : ""}`}
     >
       {question.options.map((o) => {
         const checked = multiple ? selected.includes(o.value) : selected === o.value;
         return (
           <label
             key={o.value}
-            className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-md border px-4 py-3 text-[15px] transition-colors ${
-              checked ? "border-brand bg-mist text-ink" : "border-line-strong bg-white text-ink-2 hover:border-brand"
+            className={`relative flex min-h-13 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-[15px] transition-all duration-200 ${
+              checked ? `${tone.border} ${tone.soft} text-ink shadow-sm` : `border-line-strong bg-white text-ink-2 hover:-translate-y-px hover:shadow-sm ${tone.hover}`
             }`}
           >
             <input
@@ -84,9 +142,18 @@ function ChoiceGroup({ question, value, onChange, multiple }) {
               value={o.value}
               checked={checked}
               onChange={() => toggle(o.value)}
-              className="size-4.5 shrink-0 accent-[#0b4077]"
+              className="peer sr-only"
             />
-            <span className={checked ? "font-medium" : ""}>{o.label}</span>
+            <span
+              className={`grid size-5 shrink-0 place-items-center border-2 transition-all duration-200 ${multiple ? "rounded-md" : "rounded-full"} ${
+                checked ? `anim-pop border-transparent bg-linear-to-br ${tone.grad} text-white` : "border-line-strong bg-white"
+              }`}
+              aria-hidden="true"
+            >
+              {checked && (multiple ? <Check className="size-3.5" strokeWidth={3} /> : <span className="size-2 rounded-full bg-white" />)}
+            </span>
+            <span className={checked ? "font-semibold" : ""}>{o.label}</span>
+            <span className="pointer-events-none absolute inset-0 rounded-xl peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-brand" />
           </label>
         );
       })}
@@ -104,7 +171,7 @@ function TextAnswer({ question, value, onChange, max = 2000 }) {
         maxLength={max}
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
-        className="input min-h-28 resize-y leading-relaxed"
+        className="input min-h-28 resize-y rounded-xl leading-relaxed"
       />
       <p className="mt-1 text-right text-[12px] text-muted">
         {(value || "").length.toLocaleString()} / {max.toLocaleString()}
@@ -113,13 +180,32 @@ function TextAnswer({ question, value, onChange, max = 2000 }) {
   );
 }
 
-function QuestionBlock({ question, index, value, onChange, error }) {
+function QuestionBlock({ question, index, value, onChange, error, tone, answered }) {
   const id = `q-${question.id}`;
+  const [ref, shown] = useReveal();
   return (
-    <fieldset id={`${id}-block`} className="m-0 min-w-0 border-0 border-t border-line p-0 pt-7 pb-8">
+    <fieldset
+      ref={ref}
+      id={`${id}-block`}
+      className={`reveal ${shown ? "is-visible" : ""} m-0 min-w-0 rounded-2xl border bg-white p-5 shadow-[0_1px_2px_rgba(15,37,64,0.05)] transition-[border-color,box-shadow] duration-300 sm:p-7 ${
+        error ? "anim-shake border-crisis/60" : answered ? "border-[#cfe3d8]" : "border-line"
+      }`}
+      key={error ? `${id}-err` : id}
+    >
       <legend className="contents">
-        <span className="eyebrow mb-2">
-          {String(index).padStart(2, "0")} · {question.category}
+        <span className="mb-3 flex items-center gap-2.5">
+          <span
+            className={`grid size-7 place-items-center rounded-full text-[12.5px] font-semibold transition-all duration-300 ${
+              answered ? "bg-success text-white" : `bg-linear-to-br ${tone.grad} text-white`
+            }`}
+            aria-hidden="true"
+          >
+            {answered ? <Check className="size-4" strokeWidth={3} /> : index}
+          </span>
+          <span className="eyebrow">
+            {String(index).padStart(2, "0")} · {question.category}
+          </span>
+          {answered && <span className="sr-only">(answered)</span>}
         </span>
       </legend>
       <p id={`${id}-label`} className="text-[17.5px] font-semibold leading-snug text-ink sm:text-[19px]">
@@ -134,10 +220,10 @@ function QuestionBlock({ question, index, value, onChange, error }) {
         )}
       </p>
       {question.helpText && <p className="mt-1.5 text-[14px] text-muted">{question.helpText}</p>}
-      <div className="mt-4">
-        {question.type === "rating" && <RatingScale question={question} value={value} onChange={onChange} error={error} />}
-        {question.type === "single_choice" && <ChoiceGroup question={question} value={value} onChange={onChange} />}
-        {question.type === "multi_choice" && <ChoiceGroup question={question} value={value} onChange={onChange} multiple />}
+      <div className="mt-5">
+        {question.type === "rating" && <RatingScale question={question} value={value} onChange={onChange} error={error} tone={tone} />}
+        {question.type === "single_choice" && <ChoiceGroup question={question} value={value} onChange={onChange} tone={tone} />}
+        {question.type === "multi_choice" && <ChoiceGroup question={question} value={value} onChange={onChange} multiple tone={tone} />}
         {question.type === "text" && <TextAnswer question={question} value={value} onChange={onChange} />}
       </div>
       {error && (
@@ -146,6 +232,33 @@ function QuestionBlock({ question, index, value, onChange, error }) {
         </p>
       )}
     </fieldset>
+  );
+}
+
+function StepHeading({ n, title, children, icon, tone }) {
+  const Icon = icon;
+  return (
+    <div className="mb-5 flex items-start gap-3">
+      <span className={`grid size-10 shrink-0 place-items-center rounded-xl bg-linear-to-br text-white shadow-md ${tone.grad}`} aria-hidden="true">
+        <Icon className="size-5" />
+      </span>
+      <div>
+        <p className={`text-[12px] font-semibold uppercase tracking-[0.12em] ${tone.text}`}>Step {n} of 3</p>
+        <h2 className="text-[19px] font-semibold tracking-[-0.01em] text-ink sm:text-[21px]">{title}</h2>
+        {children && <p className="mt-0.5 text-[14px] text-muted">{children}</p>}
+      </div>
+    </div>
+  );
+}
+
+function CenterCard({ icon, children }) {
+  return (
+    <div className="mx-auto max-w-2xl px-5 py-14 sm:px-8 sm:py-20">
+      <div className="anim-fade-up rounded-3xl border border-line bg-white p-8 text-center shadow-[0_30px_60px_-40px_rgba(15,37,64,0.35)] sm:p-12">
+        {icon}
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -270,29 +383,32 @@ export default function SurveyPage() {
   }
 
   // ---------------- states
+  const tone = TONES[type] || TONES.employee;
+
   if (load.loading) {
     return (
       <div className="mx-auto max-w-3xl space-y-5 px-5 py-16 sm:px-8" role="status" aria-label="Loading survey">
         <Skeleton className="h-3 w-32" />
         <Skeleton className="h-10 w-2/3" />
         <Skeleton className="h-4 w-full" />
-        <Skeleton className="mt-10 h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
+        <Skeleton className="mt-10 h-28 w-full rounded-2xl" />
+        <Skeleton className="h-28 w-full rounded-2xl" />
       </div>
     );
   }
 
   if (load.error?.data?.code === "SURVEY_INACTIVE") {
     return (
-      <div className="mx-auto max-w-2xl px-5 py-16 sm:px-8 sm:py-24" role="status">
-        <Clock className="mb-6 size-12 text-dove" aria-hidden="true" />
-        <span className="eyebrow">{type === "employee" ? "Employee survey" : "Share your feedback"}</span>
-        <h1 className="h-display text-[2rem] sm:text-[2.4rem]">This survey isn't open right now.</h1>
-        <p className="mt-4 text-[16.5px] leading-relaxed text-ink-2">Please check back later. Thank you for wanting to share your feedback with Dove Health.</p>
-        <p className="mt-8 text-[14px] text-muted">
-          Urgent concern? Call our office at (410) 988-2335. In crisis, call or text 988; in an emergency, call 911.
-        </p>
-      </div>
+      <CenterCard icon={<span className={`mx-auto mb-6 grid size-16 place-items-center rounded-2xl ${tone.soft} ${tone.text}`}><Clock className="size-8" aria-hidden="true" /></span>}>
+        <div role="status">
+          <span className="eyebrow">{type === "employee" ? "Employee survey" : "Share your feedback"}</span>
+          <h1 className="h-display text-[2rem] sm:text-[2.4rem]">This survey isn't open right now.</h1>
+          <p className="mt-4 text-[16.5px] leading-relaxed text-ink-2">Please check back later. Thank you for wanting to share your feedback with Dove Health.</p>
+          <p className="mt-8 text-[14px] text-muted">
+            Urgent concern? Call our office at (410) 988-2335. In crisis, call or text 988; in an emergency, call 911.
+          </p>
+        </div>
+      </CenterCard>
     );
   }
 
@@ -308,69 +424,90 @@ export default function SurveyPage() {
 
   if (done) {
     return (
-      <div className="mx-auto max-w-2xl px-5 py-16 sm:px-8 sm:py-24" ref={topRef}>
-        <CheckCircle2 className="mb-6 size-12 text-success" aria-hidden="true" />
-        <span className="eyebrow">Response received</span>
-        <h1 className="h-display text-[2.2rem] sm:text-[2.8rem]">Thank you.</h1>
-        <p className="mt-5 text-[17px] leading-relaxed text-ink-2" role="status">
-          {done.message}
-        </p>
-        {survey.sensitiveConcernsNotice && (
-          <Notice tone="paper" icon={LifeBuoy} className="mt-10">
-            {survey.sensitiveConcernsNotice}
-          </Notice>
-        )}
-        <Link to="/survey" className="btn btn-secondary mt-8">
-          Back to Dove Health feedback
-        </Link>
+      <div ref={topRef}>
+        <CenterCard
+          icon={
+            <div className="relative mx-auto mb-8 grid size-24 place-items-center" aria-hidden="true">
+              <span className={`check-ring absolute inset-0 rounded-full bg-linear-to-br ${tone.grad}`} />
+              <span className={`relative grid size-24 place-items-center rounded-full bg-linear-to-br shadow-xl ${tone.grad}`}>
+                <svg viewBox="0 0 24 24" className="size-12" fill="none" stroke="white" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  <path className="check-draw" d="M5 12.5l4.5 4.5L19 7.5" />
+                </svg>
+              </span>
+            </div>
+          }
+        >
+          <span className="eyebrow anim-fade-up" style={{ "--delay": "150ms" }}>Response received</span>
+          <h1 className="h-display anim-fade-up text-[2.4rem] sm:text-[3rem]" style={{ "--delay": "220ms" }}>Thank you.</h1>
+          <p className="anim-fade-up mx-auto mt-5 max-w-[46ch] text-[17px] leading-relaxed text-ink-2" style={{ "--delay": "300ms" }} role="status">
+            {done.message}
+          </p>
+          {survey.sensitiveConcernsNotice && (
+            <Notice tone="paper" icon={LifeBuoy} className="anim-fade-up mt-10 text-left" >
+              {survey.sensitiveConcernsNotice}
+            </Notice>
+          )}
+          <Link to="/survey" className="btn btn-secondary anim-fade-up mt-8 rounded-xl" style={{ "--delay": "420ms" }}>
+            Back to Dove Health feedback
+          </Link>
+        </CenterCard>
       </div>
     );
   }
 
   if (invite && invite.status === "completed") {
     return (
-      <div className="mx-auto max-w-2xl px-5 py-16 sm:px-8 sm:py-24">
-        <CheckCircle2 className="mb-6 size-12 text-success" aria-hidden="true" />
+      <CenterCard icon={<CheckCircle2 className="mx-auto mb-6 size-14 text-success" aria-hidden="true" />}>
         <h1 className="h-display text-[2rem]">You've already completed this survey.</h1>
         <p className="mt-4 text-[16px]">Thank you — we've received your response for this invitation. You'll receive a new invitation in the next feedback cycle.</p>
-      </div>
+      </CenterCard>
     );
   }
+
+  const progressText = !required.length ? "No required questions" : answeredRequired === required.length ? "All required questions answered" : `${answeredRequired} of ${required.length} required answered`;
 
   let index = 0;
   return (
     <>
       {/* Progress */}
-      <div className="sticky top-0 z-20 border-b border-line bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center gap-4 px-5 py-2.5 sm:px-8">
+      <div className="sticky top-0 z-20 border-b border-line/70 bg-white/80 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-3xl items-center gap-4 px-5 py-3 sm:px-8">
           <div
-            className="h-1.5 flex-1 overflow-hidden rounded-full bg-paper-2"
+            className="h-2 flex-1 overflow-hidden rounded-full bg-[#e9e5dc]"
             role="progressbar"
             aria-label="Required questions answered"
             aria-valuemin={0}
             aria-valuemax={required.length}
             aria-valuenow={answeredRequired}
           >
-            <div className="h-full rounded-full bg-brand transition-[width] duration-300" style={{ width: `${progress}%` }} />
+            <div className={`progress-fill h-full rounded-full bg-linear-to-r ${tone.grad}`} style={{ width: `${progress}%` }} />
           </div>
-          <span className="shrink-0 text-[12.5px] font-medium tabular-nums text-muted">
-            {answeredRequired} of {required.length} required
+          <span className={`shrink-0 text-[12.5px] font-semibold tabular-nums ${progress === 100 ? "text-success" : "text-muted"}`}>
+            {progress === 100 && <Check className="mr-1 inline size-3.5" strokeWidth={3} aria-hidden="true" />}
+            {progressText}
           </span>
         </div>
       </div>
 
-      <section className="bg-paper">
-        <div className="mx-auto max-w-3xl px-5 pb-12 pt-12 sm:px-8 sm:pt-16">
+      <section className={`relative overflow-hidden bg-linear-to-b ${tone.hero}`}>
+        <div className={`anim-float pointer-events-none absolute -right-20 -top-24 size-80 rounded-full blur-3xl ${tone.blobA}`} aria-hidden="true" />
+        <div className={`anim-float pointer-events-none absolute -bottom-28 -left-16 size-72 rounded-full blur-3xl ${tone.blobB}`} style={{ animationDelay: "-4s" }} aria-hidden="true" />
+        <div className="relative mx-auto max-w-3xl px-5 pb-14 pt-12 sm:px-8 sm:pt-16">
           {/* Clients never see internal labels such as "Client survey". */}
-          <span className="eyebrow">{type === "employee" ? "Employee survey" : "Share your feedback"}</span>
-          <h1 className="h-display text-[2.2rem] sm:text-[2.9rem]">{survey.title}</h1>
-          {survey.intro && <p className="mt-5 max-w-[60ch] text-[16.5px] leading-relaxed text-ink-2">{survey.intro}</p>}
-          <p className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-[13.5px] text-muted">
-            <span className="inline-flex items-center gap-1.5">
+          <span className={`anim-fade-up mb-4 inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1 text-[12px] font-semibold uppercase tracking-[0.12em] shadow-sm ring-1 ring-black/5 ${tone.text}`}>
+            {type === "employee" ? "Employee survey" : "Share your feedback"}
+          </span>
+          <h1 className="h-display anim-fade-up text-[2.3rem] sm:text-[3.1rem]" style={{ "--delay": "80ms" }}>{survey.title}</h1>
+          {survey.intro && <p className="anim-fade-up mt-5 max-w-[60ch] text-[16.5px] leading-relaxed text-ink-2" style={{ "--delay": "160ms" }}>{survey.intro}</p>}
+          <p className="anim-fade-up mt-7 flex flex-wrap items-center gap-2 text-[13px] text-ink-2" style={{ "--delay": "240ms" }}>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 shadow-sm ring-1 ring-black/5">
               <Clock className="size-4" aria-hidden="true" /> {questions.length} questions
             </span>
-            <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 shadow-sm ring-1 ring-black/5">
               <LockKeyhole className="size-4" aria-hidden="true" /> Contact details stored encrypted
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1.5 shadow-sm ring-1 ring-black/5">
+              <UserX className="size-4" aria-hidden="true" /> No account needed
             </span>
           </p>
         </div>
@@ -378,12 +515,12 @@ export default function SurveyPage() {
 
       <div className="mx-auto max-w-3xl px-5 py-10 sm:px-8">
         {invite?.status === "valid" && !inviteMismatch && (
-          <Notice tone="info" icon={Mail} className="mb-8">
+          <Notice tone="info" icon={Mail} className="anim-fade-up mb-8 rounded-xl">
             You're responding to a personal invitation{invite.recipient?.name ? ` for ${invite.recipient.name}` : ""}. We've filled in your details below.
           </Notice>
         )}
         {inviteToken && (invite?.status === "expired" || invite?.status === "invalid" || inviteMismatch) && (
-          <Notice tone="warn" icon={AlertTriangle} className="mb-8">
+          <Notice tone="warn" icon={AlertTriangle} className="anim-fade-up mb-8 rounded-xl">
             {invite?.status === "expired"
               ? "This invitation link has expired."
               : inviteMismatch
@@ -394,63 +531,66 @@ export default function SurveyPage() {
         )}
 
         <form onSubmit={onSubmit} noValidate>
-            {/* Honeypot — hidden from people and assistive tech */}
-            <div aria-hidden="true" className="absolute left-[-10000px] top-auto h-px w-px overflow-hidden">
-              <label>
-                Website
-                <input tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} />
-              </label>
-            </div>
+          {/* Honeypot — hidden from people and assistive tech */}
+          <div aria-hidden="true" className="absolute left-[-10000px] top-auto h-px w-px overflow-hidden">
+            <label>
+              Website
+              <input tabIndex={-1} autoComplete="off" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} />
+            </label>
+          </div>
 
-            <fieldset className="m-0 border-0 p-0 pb-8">
-              <legend className="mb-1 text-[19px] font-semibold text-ink">About you</legend>
-              <p className="mb-5 text-[14px] text-muted">Required so we can follow up if needed. Shown only to authorized staff.</p>
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="f-name" className="field-label">
-                    Full name <span className="text-crisis">*</span>
-                  </label>
-                  <input
-                    id="f-name"
-                    className="input"
-                    autoComplete="name"
-                    maxLength={120}
-                    value={form.name}
-                    aria-invalid={errors.name ? true : undefined}
-                    aria-describedby={errors.name ? "f-name-err" : undefined}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  />
-                  {errors.name && (
-                    <p id="f-name-err" className="field-error">
-                      {errors.name}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <label htmlFor="f-email" className="field-label">
-                    Email address <span className="text-crisis">*</span>
-                  </label>
-                  <input
-                    id="f-email"
-                    type="email"
-                    inputMode="email"
-                    autoComplete="email"
-                    className="input"
-                    maxLength={254}
-                    value={form.email}
-                    aria-invalid={errors.email ? true : undefined}
-                    aria-describedby={errors.email ? "f-email-err" : undefined}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  />
-                  {errors.email && (
-                    <p id="f-email-err" className="field-error">
-                      {errors.email}
-                    </p>
-                  )}
-                </div>
+          <fieldset className="anim-fade-up m-0 mb-12 rounded-2xl border border-line bg-white p-5 shadow-[0_1px_2px_rgba(15,37,64,0.05)] sm:p-7" style={{ "--delay": "300ms" }}>
+            <legend className="contents">
+              <StepHeading n={1} title="About you" icon={UserRound} tone={tone}>Required so we can follow up if needed. Shown only to authorized staff.</StepHeading>
+            </legend>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="f-name" className="field-label">
+                  Full name <span className="text-crisis">*</span>
+                </label>
+                <input
+                  id="f-name"
+                  className="input rounded-xl"
+                  autoComplete="name"
+                  maxLength={120}
+                  value={form.name}
+                  aria-invalid={errors.name ? true : undefined}
+                  aria-describedby={errors.name ? "f-name-err" : undefined}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+                {errors.name && (
+                  <p id="f-name-err" className="field-error">
+                    {errors.name}
+                  </p>
+                )}
               </div>
-            </fieldset>
+              <div>
+                <label htmlFor="f-email" className="field-label">
+                  Email address <span className="text-crisis">*</span>
+                </label>
+                <input
+                  id="f-email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  className="input rounded-xl"
+                  maxLength={254}
+                  value={form.email}
+                  aria-invalid={errors.email ? true : undefined}
+                  aria-describedby={errors.email ? "f-email-err" : undefined}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                />
+                {errors.email && (
+                  <p id="f-email-err" className="field-error">
+                    {errors.email}
+                  </p>
+                )}
+              </div>
+            </div>
+          </fieldset>
 
+          <StepHeading n={2} title="Your feedback" icon={ListChecks} tone={tone}>Choose the answer that fits best. There are no right or wrong answers.</StepHeading>
+          <div className="space-y-4">
             {questions.map((q) => {
               index += 1;
               return (
@@ -461,11 +601,16 @@ export default function SurveyPage() {
                   value={answers[q.id]}
                   onChange={(v) => setAnswer(q.id, v)}
                   error={errors.answers?.[q.id]}
+                  answered={isAnswered(q, answers[q.id])}
+                  tone={tone}
                 />
               );
             })}
+          </div>
 
-            <div className="border-t border-line pb-8 pt-7">
+          <div className="mt-12">
+            <StepHeading n={3} title="Finish" icon={MessageSquareText} tone={tone}>Add anything else, then confirm and submit.</StepHeading>
+            <div className="rounded-2xl border border-line bg-white p-5 shadow-[0_1px_2px_rgba(15,37,64,0.05)] sm:p-7">
               <label htmlFor="f-comment" className="block text-[17.5px] font-semibold text-ink sm:text-[19px]">
                 Anything else you'd like to share?
                 <span className="ml-2 align-middle text-[12.5px] font-medium text-muted">Optional</span>
@@ -477,14 +622,14 @@ export default function SurveyPage() {
                 maxLength={survey.commentMaxLength || 3000}
                 value={form.comment}
                 onChange={(e) => setForm({ ...form, comment: e.target.value })}
-                className="input mt-4 min-h-32 resize-y leading-relaxed"
+                className="input mt-4 min-h-32 resize-y rounded-xl leading-relaxed"
               />
               <p className="mt-1 text-right text-[12px] text-muted">
                 {form.comment.length.toLocaleString()} / {(survey.commentMaxLength || 3000).toLocaleString()}
               </p>
             </div>
 
-            <section aria-labelledby="privacy-h" className="rounded-lg border border-line bg-paper p-5 sm:p-6">
+            <section aria-labelledby="privacy-h" className={`mt-4 rounded-2xl border p-5 sm:p-7 ${errors.consent ? "anim-shake border-crisis/60 bg-crisis-50/40" : "border-line bg-paper"}`}>
               <h2 id="privacy-h" className="flex items-center gap-2 text-[15px] font-semibold text-ink">
                 <LockKeyhole className="size-4.5 text-dove" aria-hidden="true" /> Privacy
               </h2>
@@ -495,7 +640,7 @@ export default function SurveyPage() {
                   <span>{survey.sensitiveConcernsNotice}</span>
                 </p>
               )}
-              <label id="f-consent" className="mt-5 flex cursor-pointer items-start gap-3 border-t border-line pt-4 text-[14.5px] text-ink">
+              <label id="f-consent" className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl border-t border-line pt-4 text-[14.5px] text-ink">
                 <input
                   type="checkbox"
                   checked={form.consent}
@@ -503,7 +648,7 @@ export default function SurveyPage() {
                     setForm({ ...form, consent: e.target.checked });
                     if (errors.consent) setErrors((x) => ({ ...x, consent: undefined }));
                   }}
-                  className="mt-0.5 size-4.5 shrink-0 accent-[#0b4077]"
+                  className="mt-0.5 size-5 shrink-0 accent-[#0b4077]"
                   aria-invalid={errors.consent ? true : undefined}
                 />
                 <span>
@@ -515,22 +660,31 @@ export default function SurveyPage() {
               </label>
               {errors.consent && <p className="field-error">{errors.consent}</p>}
             </section>
+          </div>
 
-            {submitError && (
-              <div className="mt-6">
-                <ErrorState error={submitError} compact />
-              </div>
-            )}
-
-            <div className="mt-8 flex flex-col-reverse items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-[13px] text-muted">
-                Questions marked <span className="text-crisis">*</span> are required.
-              </p>
-              <Button type="submit" loading={submitting} className="min-h-12 px-8 text-[15.5px]">
-                Submit feedback
-              </Button>
+          {submitError && (
+            <div className="anim-shake mt-6">
+              <ErrorState error={submitError} compact />
             </div>
-          </form>
+          )}
+
+          <div className="mt-8 flex flex-col-reverse items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-[13px] text-muted">
+              Questions marked <span className="text-crisis">*</span> are required.
+            </p>
+            <Button
+              type="submit"
+              loading={submitting}
+              className={`group min-h-13 rounded-xl border-0 bg-linear-to-r px-8 text-[15.5px] shadow-lg transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xl active:translate-y-0 active:scale-[0.98] ${tone.grad}`}
+            >
+              {submitting ? "Sending your feedback…" : (
+                <>
+                  Submit feedback <ArrowRight className="size-4.5 transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true" />
+                </>
+              )}
+            </Button>
+          </div>
+        </form>
       </div>
     </>
   );

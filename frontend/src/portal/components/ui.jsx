@@ -235,6 +235,46 @@ export function Modal({ open, onClose, title, children, footer, size = "md", des
   );
 }
 
+// Slide-in panel from the right for record details (native <dialog>: focus trap, Esc).
+export function Drawer({ open, onClose, title, subtitle, children, footer }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) onClose();
+      }}
+      className="drawer m-0 ml-auto h-dvh max-h-dvh w-full max-w-xl border-0 bg-white p-0 text-ink-2 shadow-2xl sm:rounded-l-2xl"
+    >
+      {open && (
+        <div className="flex h-full flex-col">
+          <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
+            <div className="min-w-0">
+              <h2 className="truncate text-[18px] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
+              {subtitle && <div className="mt-1 text-[13px] text-muted">{subtitle}</div>}
+            </div>
+            <button type="button" onClick={onClose} className="btn btn-ghost btn-sm -mr-2 px-2" aria-label="Close">
+              <X className="size-4.5" />
+            </button>
+          </header>
+          <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>
+          {footer && <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-paper px-6 py-4">{footer}</footer>}
+        </div>
+      )}
+    </dialog>
+  );
+}
+
 export function ConfirmModal({ open, onClose, onConfirm, title, children, confirmLabel = "Confirm", danger, loading }) {
   return (
     <Modal

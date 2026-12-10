@@ -9,7 +9,7 @@ import Questions from "./Questions";
 import Recipients from "./Recipients";
 import Campaigns, { CampaignDetail } from "./Campaigns";
 import AuditLog from "./AuditLog";
-import Account from "./Account";
+import Appointments from "./Appointments";
 import Surveys from "./Surveys";
 import { useAuth } from "./AuthContext";
 
@@ -20,6 +20,8 @@ function Guard({ perm, children }) {
 
 export default function AdminRoot() {
   return (
+    // .admin-ui scopes the dashboard theme (styles.css); public survey pages keep the site brand.
+    <div className="admin-ui min-h-dvh">
     <AuthProvider>
       <Routes>
         <Route path="login" element={<Login />} />
@@ -33,10 +35,11 @@ export default function AdminRoot() {
           <Route path="campaigns" element={<Guard perm="campaigns:read"><Campaigns /></Guard>} />
           <Route path="campaigns/:id" element={<Guard perm="campaigns:read"><CampaignDetail /></Guard>} />
           <Route path="audit" element={<Guard perm="audit:read"><AuditLog /></Guard>} />
-          <Route path="account" element={<Account />} />
+          <Route path="appointments" element={<Guard perm="appointments:read"><Appointments /></Guard>} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>
       </Routes>
     </AuthProvider>
+    </div>
   );
 }

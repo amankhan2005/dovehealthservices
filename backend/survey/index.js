@@ -17,6 +17,7 @@ import recipientRoutes from "./routes/admin/recipients.js";
 import campaignRoutes from "./routes/admin/campaigns.js";
 import userRoutes from "./routes/admin/users.js";
 import managementRoutes from "./routes/admin/management.js";
+import appointmentRoutes from "./routes/admin/appointments.js";
 import { ensureSurveyDefaults } from "./services/defaults.js";
 import { startScheduler, stopScheduler } from "./services/scheduler.js";
 import { SchedulerStatus } from "./models/index.js";
@@ -75,7 +76,7 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
       next(err);
     }
   });
-  admin.use(insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes);
+  admin.use(insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes);
   router.use("/admin", admin);
 
   router.use((req, res) => res.status(404).json({ ok: false, message: "Not found." }));

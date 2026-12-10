@@ -7,13 +7,13 @@ export default function PublicLayout() {
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2">
         Skip to content
       </a>
-      <header className="border-b border-line bg-white">
+      <header className="relative z-30 border-b border-line/70 bg-white/85 backdrop-blur-xl">
         <div className="mx-auto flex h-18 max-w-5xl items-center justify-between px-5 sm:h-20 sm:px-8">
           <Link to="/survey" aria-label="Dove Health Feedback — home">
             <Logo className="h-10 w-auto sm:h-12" />
           </Link>
           <nav className="flex items-center gap-5 text-[14px] font-medium">
-            <Link to="/survey/privacy" className="text-ink-2 hover:text-brand">
+            <Link to="/survey/privacy" className="rounded-full px-3 py-1.5 text-ink-2 transition-colors hover:bg-[#eef3f8] hover:text-brand">
               Privacy
             </Link>
           </nav>

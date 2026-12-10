@@ -1,10 +1,12 @@
+// Security settings: sign-in credentials note, session limits and two-factor sign-in.
+// Opened from the sidebar's user card (replaces the former Account page). When two-factor
+// sign-in is required by policy, AdminLayout shows the panel as a set-up step instead.
 import { useMemo, useState } from "react";
-import { Copy, ShieldCheck, Smartphone } from "lucide-react";
+import { Copy, KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { api } from "../lib/api";
 import { generateQrMatrix } from "../../components/employee/qrEncoder"; // shared with the website's employee page
 import { useAuth } from "./AuthContext";
-import { PageHeader } from "./AdminLayout";
-import { Badge, Button, ErrorState, Field, Notice, Panel, useToast } from "../components/ui";
+import { Badge, Button, ErrorState, Field, Modal, Notice, Panel, useToast } from "../components/ui";
 
 function QrCode({ value, size = 184 }) {
   const matrix = useMemo(() => {
@@ -27,7 +29,7 @@ function QrCode({ value, size = 184 }) {
 }
 
 // Two-factor sign-in with an authenticator app (Google/Microsoft Authenticator, 1Password…).
-function TwoFactorPanel() {
+export function TwoFactorPanel() {
   const { user, setUser, policy } = useAuth();
   const toast = useToast();
   // idle → password → scan → codes ; or idle → disable
@@ -155,32 +157,24 @@ function TwoFactorPanel() {
   );
 }
 
-export default function Account() {
-  const { user, permissions, policy } = useAuth();
-
+export function SecurityDialog({ open, onClose }) {
+  const { user, policy } = useAuth();
+  if (!open) return null;
   return (
-    <>
-      <PageHeader eyebrow="Account" title="Your account" />
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Panel title="Sign-in credentials">
-          <div className="space-y-3 text-[14px]">
-            <p>The Super Admin email and password are set in the server configuration on Render, not in this dashboard.</p>
-            <p>To change the password, update it in the Render settings and redeploy: every signed-in session ends automatically.</p>
+    <Modal open={open} onClose={onClose} size="lg" title="Security" description={`Signed in as ${user?.email || ""}`}>
+      <div className="grid gap-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="rounded-xl border border-line bg-paper p-4 text-[13.5px]">
+            <p className="mb-1.5 flex items-center gap-2 font-semibold text-ink"><KeyRound className="size-4 text-brand" aria-hidden="true" /> Sign-in credentials</p>
+            <p>The Super Admin email and password are set in the server configuration on Render, not in this dashboard. Changing the password there ends every signed-in session.</p>
           </div>
-        </Panel>
-        <Panel title="Access">
-          <dl className="space-y-3 text-[14px]">
-            <div><dt className="text-muted">Name</dt><dd className="m-0 font-semibold text-ink">{user.name}</dd></div>
-            <div><dt className="text-muted">Email</dt><dd className="m-0 font-semibold text-ink">{user.email}</dd></div>
-            <div><dt className="text-muted">Permissions</dt><dd className="m-0 mt-1 flex flex-wrap gap-1.5">{permissions.map((p) => <code key={p} className="rounded bg-paper px-1.5 py-0.5 text-[12px]">{p}</code>)}</dd></div>
-          </dl>
-          <p className="mt-5 text-[13px] text-muted">
-            Sessions end after {policy?.sessionIdleMinutes || 30} minutes of inactivity or {policy?.sessionHours || 8} hours, whichever comes first.
-            Showing full contact details, exporting them and changing admin accounts ask for your password each time.
-          </p>
-        </Panel>
+          <div className="rounded-xl border border-line bg-paper p-4 text-[13.5px]">
+            <p className="mb-1.5 flex items-center gap-2 font-semibold text-ink"><ShieldCheck className="size-4 text-brand" aria-hidden="true" /> Session</p>
+            <p>Sessions end after {policy?.sessionIdleMinutes || 30} minutes of inactivity or {policy?.sessionHours || 8} hours. Showing or exporting full contact details and sending emails ask for your password each time.</p>
+          </div>
+        </div>
         <TwoFactorPanel />
       </div>
-    </>
+    </Modal>
   );
 }

@@ -17,6 +17,8 @@ import questionRoutes from "../routes/admin/questions.js";
 import recipientRoutes from "../routes/admin/recipients.js";
 import campaignRoutes from "../routes/admin/campaigns.js";
 import userRoutes from "../routes/admin/users.js";
+import managementRoutes from "../routes/admin/management.js";
+import appointmentRoutes from "../routes/admin/appointments.js";
 
 let t;
 const PASSWORD = "Audit-passphrase-2026";
@@ -31,7 +33,7 @@ async function login() {
 
 function adminRoutes() {
   const out = [{ method: "GET", path: "/system" }];
-  for (const router of [insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes]) {
+  for (const router of [insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes]) {
     for (const layer of router.stack.filter((l) => l.route)) {
       for (const method of Object.keys(layer.route.methods)) {
         const path = layer.route.path

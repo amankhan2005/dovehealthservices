@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, ExternalLink, MessageSquareText, Minus } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, BriefcaseBusiness, CalendarCheck2, ExternalLink, HeartHandshake, MessageSquareText, Minus, SlidersHorizontal, Smile, Star } from "lucide-react";
 import { api } from "../lib/api";
 import { fmtNum, fmtPct, fmtRating, relative, signed } from "../lib/format";
 import { EmptyState, ErrorState, LoadingBlock, Panel, Skeleton, SurveyBadge, useAsync } from "../components/ui";
+import { useAuth } from "./AuthContext";
 import { LineChart, SERIES, useBucketed } from "../charts/Charts";
 import { PageHeader } from "./AdminLayout";
 
@@ -22,16 +23,43 @@ function Delta({ value, digits = 0, suffix = "", invert }) {
   );
 }
 
-function StatTile({ label, value, sub, type }) {
+const TILES = {
+  employee: { icon: BriefcaseBusiness, tile: "bg-linear-to-br from-sky-500 to-blue-600", strip: "from-sky-400 to-blue-600" },
+  client: { icon: HeartHandshake, tile: "bg-linear-to-br from-orange-400 to-rose-500", strip: "from-orange-400 to-rose-500" },
+  employeeScore: { icon: Star, tile: "bg-linear-to-br from-indigo-500 to-violet-600", strip: "from-indigo-400 to-violet-600" },
+  clientScore: { icon: Smile, tile: "bg-linear-to-br from-emerald-500 to-teal-500", strip: "from-emerald-400 to-teal-500" },
+};
+
+function StatTile({ label, value, sub, type, kind }) {
+  const t = TILES[kind];
+  const Icon = t.icon;
   return (
-    <div className="panel p-5">
-      <p className="flex items-center gap-2 text-[13px] font-medium text-muted">
-        {type && <span className="size-2 rounded-full" style={{ background: SERIES[type].color }} aria-hidden="true" />}
-        {label}
-      </p>
-      <p className="mt-2 text-[2rem] font-semibold leading-none tracking-[-0.02em] tabular-nums text-ink">{value}</p>
-      <p className="mt-2.5 text-[12.5px] text-muted">{sub}</p>
+    <div className="panel group relative overflow-hidden p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg">
+      <span className={`absolute inset-x-0 top-0 h-1 bg-linear-to-r ${t.strip}`} aria-hidden="true" />
+      <div className="flex items-start justify-between gap-3">
+        <p className="flex items-center gap-2 text-[13px] font-medium text-muted">
+          {type && <span className="size-2 rounded-full" style={{ background: SERIES[type].color }} aria-hidden="true" />}
+          {label}
+        </p>
+        <span className={`tile size-10 shadow-md transition-transform duration-200 group-hover:scale-105 ${t.tile}`}><Icon className="size-5" aria-hidden="true" /></span>
+      </div>
+      <p className="mt-1 text-[2.1rem] font-semibold leading-none tracking-[-0.03em] tabular-nums text-ink">{value}</p>
+      <p className="mt-3 text-[12.5px] text-muted">{sub}</p>
     </div>
+  );
+}
+
+function QuickLink({ to, icon: Icon, tile, title, children, value }) {
+  return (
+    <Link to={to} className="panel group flex items-center gap-4 p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg">
+      <span className={`tile size-11 shadow-md ${tile}`}><Icon className="size-5" aria-hidden="true" /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[14px] font-semibold text-ink">{title}</span>
+        <span className="block truncate text-[12.5px] text-muted">{children}</span>
+      </span>
+      {value !== undefined && <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[13px] font-semibold tabular-nums text-indigo-700">{value}</span>}
+      <ArrowRight className="size-4 text-line-strong transition-transform group-hover:translate-x-0.5 group-hover:text-brand" aria-hidden="true" />
+    </Link>
   );
 }
 
@@ -44,7 +72,9 @@ export function RatingPill({ value }) {
 export default function Overview() {
   const [days, setDays] = useState(90);
   const { system } = useOutletContext() || {};
+  const { can } = useAuth();
   const { data, loading, error, reload } = useAsync(() => api.get(`/admin/overview?days=${days}`), [days]);
+  const enquiries = useAsync(() => (can("appointments:read") ? api.get("/admin/appointments?status=new") : Promise.resolve(null)), []);
   const trend = useBucketed(data?.trend, KEYS);
 
   if (error) return <ErrorState error={error} onRetry={reload} />;
@@ -69,12 +99,26 @@ export default function Overview() {
             ))
           : data && (
               <>
-                <StatTile type="employee" label="Employee responses" value={fmtNum(e.total)} sub={<>{fmtNum(e.last15.responses)} in last 15 days · <Delta value={e.change.responses} /></>} />
-                <StatTile type="client" label="Client responses" value={fmtNum(c.total)} sub={<>{fmtNum(c.last15.responses)} in last 15 days · <Delta value={c.change.responses} /></>} />
-                <StatTile type="employee" label="Employee satisfaction" value={e.average === null ? "—" : `${fmtRating(e.average)}`} sub={<>Last 15 days {fmtRating(e.last15.average)} · <Delta value={e.change.average} digits={2} /></>} />
-                <StatTile type="client" label="Client satisfaction" value={c.average === null ? "—" : `${fmtRating(c.average)}`} sub={<>Last 15 days {fmtRating(c.last15.average)} · <Delta value={c.change.average} digits={2} /></>} />
+                <StatTile kind="employee" type="employee" label="Employee responses" value={fmtNum(e.total)} sub={<>{fmtNum(e.last15.responses)} in last 15 days · <Delta value={e.change.responses} /></>} />
+                <StatTile kind="client" type="client" label="Client responses" value={fmtNum(c.total)} sub={<>{fmtNum(c.last15.responses)} in last 15 days · <Delta value={c.change.responses} /></>} />
+                <StatTile kind="employeeScore" type="employee" label="Employee satisfaction" value={e.average === null ? "—" : `${fmtRating(e.average)}`} sub={<>Last 15 days {fmtRating(e.last15.average)} · <Delta value={e.change.average} digits={2} /></>} />
+                <StatTile kind="clientScore" type="client" label="Client satisfaction" value={c.average === null ? "—" : `${fmtRating(c.average)}`} sub={<>Last 15 days {fmtRating(c.last15.average)} · <Delta value={c.change.average} digits={2} /></>} />
               </>
             )}
+      </div>
+
+      <div className="mt-4 grid gap-4 md:grid-cols-3">
+        {can("appointments:read") && (
+          <QuickLink to="/admin/appointments" icon={CalendarCheck2} tile="bg-linear-to-br from-emerald-500 to-teal-500" title="New appointment enquiries" value={enquiries.data ? enquiries.data.counts.new : "…"}>
+            Booking requests waiting for follow-up
+          </QuickLink>
+        )}
+        <QuickLink to="/admin/surveys" icon={SlidersHorizontal} tile="bg-linear-to-br from-pink-500 to-rose-500" title="Surveys">
+          Links, on/off, sending and schedules
+        </QuickLink>
+        <QuickLink to="/admin/analytics" icon={BarChart3} tile="bg-linear-to-br from-violet-500 to-fuchsia-500" title="Analytics & reports">
+          Question scores, 15-day comparison, exports
+        </QuickLink>
       </div>
 
       {noData && (
@@ -96,14 +140,14 @@ export default function Overview() {
           title="Response trend"
           subtitle={trend.length && data?.trend?.length > 45 ? "Responses per week" : "Responses per day"}
           actions={
-            <div className="flex rounded-md border border-line-strong p-0.5" role="group" aria-label="Time range">
+            <div className="flex rounded-xl bg-paper-2 p-1" role="group" aria-label="Time range">
               {[30, 90, 180].map((d) => (
                 <button
                   key={d}
                   type="button"
                   onClick={() => setDays(d)}
                   aria-pressed={days === d}
-                  className={`rounded px-3 py-1 text-[13px] font-medium ${days === d ? "bg-brand text-white" : "text-ink-2 hover:bg-paper"}`}
+                  className={`rounded-lg px-3 py-1 text-[13px] font-semibold transition-all ${days === d ? "bg-white text-brand shadow-sm" : "text-muted hover:text-ink"}`}
                 >
                   {d}d
                 </button>

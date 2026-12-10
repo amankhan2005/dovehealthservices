@@ -35,12 +35,36 @@ const appointmentSchema = new mongoose.Schema({
     trim: true,
   },
 
+  /* Follow-up status, managed in the Super Admin dashboard (Appointment Enquiries).
+     A booking request is only an enquiry: "new" until staff act on it. Records saved
+     before this field existed have no status and are treated as "new". */
+  status: {
+    type: String,
+    enum: ["new", "contacted", "scheduled", "completed", "cancelled"],
+    default: "new",
+  },
+
+  statusUpdatedAt: {
+    type: Date,
+    default: null,
+  },
+
+  statusUpdatedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    default: null,
+  },
+
 },
 {
   timestamps: true,
 });
 
-export default mongoose.model(
+appointmentSchema.index({ createdAt: -1 });
+appointmentSchema.index({ status: 1, createdAt: -1 });
+
+export const APPOINTMENT_STATUSES = ["new", "contacted", "scheduled", "completed", "cancelled"];
+
+export default mongoose.models.Appointment || mongoose.model(
   "Appointment",
   appointmentSchema
 );
