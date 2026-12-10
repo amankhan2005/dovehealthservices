@@ -2,7 +2,6 @@ import { ExternalLink, FileText, ScanLine, ShieldCheck } from "lucide-react";
 import PageHero from "../components/ui/PageHero";
 import EmployeePasswordGate from "../components/employee/EmployeePasswordGate";
 import EmployeeQRCode from "../components/employee/EmployeeQRCode";
-import { EMPLOYEE_FORMS } from "../config/employeeConfig";
 
 const EMPLOYEE_CSS = `
   .emp-forms-head { margin-bottom: 40px; }
@@ -76,7 +75,7 @@ const EMPLOYEE_CSS = `
   .emp-note svg { flex-shrink: 0; margin-top: 2px; color: var(--dh-dove); }
 `;
 
-function EmployeeContent() {
+function EmployeeContent({ forms }) {
   return (
     <div className="employee-page">
       <style>{EMPLOYEE_CSS}</style>
@@ -99,7 +98,7 @@ function EmployeeContent() {
           </div>
 
           <div className="emp-forms-grid">
-            {EMPLOYEE_FORMS.map((form) => (
+            {forms.map((form) => (
               <article key={form.id} className="emp-card">
                 <div className="emp-card-body">
                   <FileText className="emp-card-icon" size={24} strokeWidth={1.6} aria-hidden="true" />
@@ -145,7 +144,7 @@ function EmployeeContent() {
 export default function Employee() {
   return (
     <EmployeePasswordGate>
-      <EmployeeContent />
+      {(forms) => <EmployeeContent forms={forms} />}
     </EmployeePasswordGate>
   );
 }

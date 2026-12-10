@@ -1,8 +1,118 @@
- [build]
-  command = "npm run build"
-  publish = "dist"
+# One Netlify site, one domain:
+#   /            main Dove Health website (this folder)
+#   /survey/*    public survey portal   ┐ one separate Vite app (../survey-portal), built
+#   /admin/*     Super Admin dashboard  ┘ into dist/survey-app/ by the build command below
+#
+# Netlify site settings: Base directory = frontend, Publish directory = frontend/dist.
+# VITE_API_URL (the Render API origin) is used by both apps.
 
+[build]
+  command = "npm run build && npm --prefix ../survey-portal ci && VITE_API_URL=${VITE_API_URL:-https://dovehealthservices.onrender.com} npm --prefix ../survey-portal run build -- --outDir ../frontend/dist/survey-app --emptyOutDir && test -f dist/survey-app/index.html"
+  publish = "dist"
+  # Rebuild when either app changes (the survey portal lives outside the base directory).
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../survey-portal"
+
+# ---------------------------------------------------------------------------
+# Routing — rules are matched top to bottom; the first match wins. Files that
+# exist (e.g. /survey-app/assets/*.js, /favicon.ico) are always served as-is.
+# ---------------------------------------------------------------------------
+
+# Survey portal and Super Admin dashboard → the portal app (client-side routing).
+[[redirects]]
+  from = "/survey"
+  to = "/survey-app/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/survey/*"
+  to = "/survey-app/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/admin"
+  to = "/survey-app/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/admin/*"
+  to = "/survey-app/index.html"
+  status = 200
+
+# A missing portal asset is a real 404, not the website's HTML.
+[[redirects]]
+  from = "/survey-app/*"
+  to = "/survey-app/index.html"
+  status = 404
+
+# The API is served by Render (VITE_API_URL), never by this site. Without this
+# rule, a mistaken same-origin /api request would get the website's HTML with 200.
+[[redirects]]
+  from = "/api/*"
+  to = "/index.html"
+  status = 404
+
+# Everything else → the main website (unchanged behaviour).
 [[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
+
+# ---------------------------------------------------------------------------
+# Headers for the survey portal and dashboard only (the main website's headers
+# are unchanged). Listed for both the public paths and /survey-app/* so they
+# apply however the rewrite is matched.
+# connect-src must be the API origin in VITE_API_URL; update both together.
+# HSTS is left to Netlify's default for the domain.
+# ---------------------------------------------------------------------------
+
+[[headers]]
+  for = "/survey"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    X-Robots-Tag = "noindex, nofollow"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+[[headers]]
+  for = "/survey/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    # Invitation links carry a personal token: never send it to other sites.
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    X-Robots-Tag = "noindex, nofollow"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+[[headers]]
+  for = "/admin"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    X-Robots-Tag = "noindex, nofollow"
+    Cache-Control = "no-store"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+[[headers]]
+  for = "/admin/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    X-Robots-Tag = "noindex, nofollow"
+    Cache-Control = "no-store"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+[[headers]]
+  for = "/survey-app/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "no-referrer"
+    X-Robots-Tag = "noindex, nofollow"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"

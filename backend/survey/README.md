@@ -1,0 +1,269 @@
+# Dove Health — Employee & Client Feedback Survey Portal
+
+Implementation of *Dove_Health_Feedback_Portal_Proposal_Enhanced.pdf*.
+
+| Part | Where | Deploys to |
+|---|---|---|
+| Survey website + Super Admin dashboard (React 19, Tailwind 4, Vite) | `survey-portal/` | The main website's domain: `/survey/*` (public) and `/admin/*` (dashboard), built into the main Netlify site (`frontend/netlify.toml`) |
+| Survey API, scheduler, email (Express, MongoDB) | `backend/survey/`, mounted at `/api/survey` by the existing `backend/` server | The existing API host |
+
+The existing website (`frontend/`) and its API routes are unchanged. The survey API returns
+`503 not configured` until its secrets are set, so deploying this backend without them cannot
+break the main site.
+
+---
+
+## 1. Local setup
+
+Requirements: Node 20+ (22 recommended), MongoDB 6+ (local `mongod`, or Atlas). Tests download a
+MongoDB binary on first run (`mongodb-memory-server-core`); production installs never do.
+
+```bash
+# API
+cd backend
+npm install
+cp .env.example .env               # then fill in the values below
+npm run survey:gen-secrets         # prints SURVEY_JWT_SECRET / SURVEY_DATA_ENCRYPTION_KEY / SURVEY_DATA_HASH_KEY
+npm run dev                        # http://localhost:10000
+
+# First dashboard account (prompts for a password, min. 12 chars incl. letters + numbers)
+npm run survey:create-admin -- --email you@dovehealthservices.com --name "Your Name" --role super_admin --contact-access
+
+# Optional, development only: sample data so the dashboard has something to show.
+# Refuses to run in production or against a non-local database.
+npm run survey:seed-demo
+
+# Website + dashboard
+cd ../survey-portal
+npm install
+echo "VITE_API_URL=http://localhost:10000" > .env
+npm run dev                        # http://localhost:5174, dashboard at /admin
+```
+
+On first start the API creates the two survey definitions and the default questions from the
+proposal (sections 3–4). Edit them in **Dashboard → Questions**.
+
+## 2. Environment variables (backend)
+
+All are listed in `backend/.env.example`. Secrets must come from the environment, never source.
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `MONGO_URI` | yes | MongoDB connection string |
+| `SURVEY_PUBLIC_URL` | yes | Main website domain + `/survey`, used in invitation links and allowed by CORS (e.g. `https://dovehealth.com/survey`) |
+| `SURVEY_JWT_SECRET` | yes | Signs admin session tokens (≥32 chars) |
+| `SURVEY_DATA_ENCRYPTION_KEY` | yes | AES-256-GCM key for contact details. **Back it up separately from the database.** Losing it makes stored emails/phones unreadable |
+| `SURVEY_DATA_HASH_KEY` | yes | Keyed hash used to search/de-duplicate emails without decrypting |
+| `SURVEY_EMAIL_TRANSPORT` | — | `log` (default: nothing is sent) or `resend` |
+| `RESEND_API_KEY`, `SURVEY_EMAIL_FROM`, `SURVEY_EMAIL_REPLY_TO` | for `resend` | Email provider credentials and sender (sender domain must be verified in Resend) |
+| `RESEND_WEBHOOK_SECRET` | recommended | Verifies delivery-status webhooks |
+| `SURVEY_PORTAL_ORIGINS` | — | Extra CORS origins, e.g. `https://www.<domain>` if the site is also served on `www` (the origin of `SURVEY_PUBLIC_URL` is allowed automatically) |
+| `SURVEY_SCHEDULER_ENABLED` | — | `true` (default) runs the scheduler inside the web process |
+| `SURVEY_SESSION_HOURS` / `SURVEY_SESSION_IDLE_MINUTES` | — | Absolute (8 h) and idle (60 min) session limits |
+| `SURVEY_RESPONSE_RETENTION_DAYS` / `SURVEY_AUDIT_RETENTION_DAYS` | — | Automatic deletion after N days; `0` keeps data (default) |
+| `SURVEY_INVITATION_TTL_DAYS` | — | How long an invitation link works (30) |
+| `SURVEY_TIMEZONE` | — | Timezone for daily trend buckets (America/New_York) |
+
+Frontend (`survey-portal/.env`): `VITE_API_URL` — the API base URL, no trailing slash.
+
+## 3. Database
+
+MongoDB collections (all prefixed `survey_`, separate from the website's collections):
+
+| Collection | Contents |
+|---|---|
+| `survey_admin_users` | Dashboard accounts: bcrypt (12 rounds) password hash, role, contact-access flag, lockout counters |
+| `survey_admin_sessions` | One record per sign-in; revocable; TTL index removes expired sessions |
+| `survey_definitions` | One per audience (`employee`, `client`): title, intro, privacy notice, sensitive-concerns text, scale labels, open/invitation-only |
+| `survey_questions` | Questions with type (`rating`, `single_choice`, `multi_choice`, `text`), options, required/enabled, order, **version** |
+| `survey_responses` | Answers **with a snapshot of each question's wording/version**, comment, name, encrypted + masked email, average rating, invitation link |
+| `survey_recipients` | Recipient lists per audience: encrypted + masked email/phone, groups (tags), active flag |
+| `survey_campaigns` | Audience, subject/message, recurring interval (15 days), status, next run, current cycle, lease lock |
+| `survey_campaign_runs` | Campaign history — one row per scheduled/manual send |
+| `survey_invitations` | One per recipient per cycle: hashed token, send status, attempts, delivery status, opened/completed |
+| `survey_audit_logs` | Sign-ins, contact reveals, exports, all configuration changes (no contact values) |
+
+Indexes are created automatically by Mongoose at startup. Key integrity guarantees:
+unique `(campaign, cycle, recipient)` on invitations; unique `(campaign, cycle)` for scheduled
+runs; unique `invitation` on responses (one response per invitation link); unique
+`(audience, emailHash)` on recipients.
+
+Editing a question increments its version; responses keep the wording they were answered with.
+Questions with answers can't change type and are archived rather than deleted.
+
+## 4. Admin accounts (one role: Super Admin)
+
+The dashboard at `/admin` has exactly one role, **Super Admin**, with full access: all employee
+and client responses, full names and emails, analytics and reports, CSV/Excel exports, questions,
+survey and invitation settings, campaigns, admin accounts and the audit log.
+
+Emails are masked in lists by default (`abc***@gmail.com` / `+1 (***) ***-1234`). Revealing a full
+email (a short reason is required) and exporting with full contacts are recorded in the audit log.
+
+**Accounts from the earlier role design** (`hr_admin`, `viewer`) are kept but have no access: they
+can't sign in, and sessions they already had are refused. `npm run survey:migrate-roles` lists them
+(dry run); `-- --apply` deactivates them. Nothing is deleted, `super_admin` accounts are never
+changed, and the script refuses to run if no active super admin exists. A Super Admin can
+re-activate such an account in **Admin accounts**, which makes it a Super Admin.
+
+- Create the first super admin with `npm run survey:create-admin` (above). After that, add Super
+  Admins in **Dashboard → Super Admin accounts**; each gets a one-time temporary password and must
+  set their own at first sign-in. Keep the number of accounts small.
+- Password policy: 12+ characters with letters and numbers. 5 failed sign-ins lock the account
+  for 15 minutes. Changing or resetting a password signs out other sessions.
+- Lost access to every super admin? Re-run `survey:create-admin` on the server for that email.
+
+## 5. Email provider (Resend)
+
+Resend was already integrated in this codebase, so it is used here as well. SendGrid is not wired.
+
+1. **Compliance first.** Invitations contain the recipient's name and email and, for clients, imply a
+   relationship with a mental-health provider. Confirm with Dove Health's compliance lead whether a
+   BAA with the email vendor is needed before enabling real delivery (proposal §8).
+2. In Resend: verify the sending domain (e.g. `dovehealthservices.com`), create an API key with
+   *sending access* only.
+3. Set `RESEND_API_KEY`, `SURVEY_EMAIL_FROM` (on the verified domain) and
+   `SURVEY_EMAIL_TRANSPORT=resend`. Restart.
+4. Delivery status: Resend → Webhooks → add `https://<api-host>/api/survey/webhooks/resend` with
+   events `email.delivered`, `email.bounced`, `email.complained`, `email.delivery_delayed`;
+   put the signing secret in `RESEND_WEBHOOK_SECRET`.
+
+While the transport is `log`, campaigns run normally (rounds, invitations, links, completion
+tracking) but nothing leaves the server; the dashboard shows a banner saying so. In development
+the invitation link is printed to the server log so the flow can be tested.
+
+## 6. Campaigns and the 15-day schedule
+
+- **Create** a campaign (employee or client; everyone, groups, or selected people). Nothing is sent.
+- **Start schedule** (recurring): first round now (or at a chosen time), then every `intervalDays`
+  (default 15). **Send now**: sends within the current round to anyone not yet invited in it, or
+  optionally starts a new round.
+- **Pause** stops new rounds and holds queued emails; **Resume** releases them and runs a round
+  immediately if one came due while paused. **Archive** stops everything and cancels queued emails.
+- **Campaign history** shows each round's sent / failed / delivered / opened / completed counts and
+  per-recipient status. Failed sends can be retried.
+
+How it works (`services/campaigns.js`, `services/scheduler.js`):
+
+- All schedule state lives in MongoDB (`nextRunAt`, invitation status). Nothing depends on a
+  browser or in-memory timer, so restarts lose nothing: the first tick after boot picks up due
+  rounds and any unsent or interrupted emails. If the server was down for several cycles, **one**
+  round is sent, not a backlog.
+- The scheduler ticks every 60 s. Work is claimed with atomic lease locks; duplicate sends are
+  blocked by the unique indexes above; each email carries the invitation id as a Resend
+  idempotency key, so a crash mid-send can't produce a second email.
+- Failed sends retry with backoff (1 min, 5 min, 30 min, 2 h, 6 h) up to 5 attempts; permanent
+  errors (invalid address, etc.) fail immediately and are shown in history.
+- Invitation links contain a random 256-bit token. Only its SHA-256 hash is used for lookup; the
+  token is stored encrypted so retries can rebuild the link. Links expire after 30 days and can be
+  used for one response.
+
+**Hosting — the scheduler needs something that runs.** Pick one:
+
+| Hosting situation | Do this |
+|---|---|
+| Always-on web service (paid instance, VM, container) | Nothing extra: the in-process scheduler (default) runs every 60 s |
+| Several web instances | Fine as-is (work is lock-protected), or set `SURVEY_SCHEDULER_ENABLED=false` and run one `npm run survey:worker` |
+| Web service that **sleeps when idle** (e.g. Render free tier) | Add a cron job that runs `npm run survey:tick` every 5–15 min (Render Cron Job, Heroku Scheduler, system cron). Each run performs one scheduler pass and exits |
+
+Without one of these, recurring rounds and email retries only happen while the API happens to be
+awake. All options can be combined safely.
+
+**Dove's API runs on a Render web service that sleeps when idle** (observed: ~22 s cold start), so
+production needs the cron job. Exact Render Cron Job settings, a Linux `crontab` line and
+verification steps are in [`../SECURITY.md` §4](../SECURITY.md#4-survey-scheduler-on-render-cron).
+Every run is recorded (`survey_scheduler_status`), and the dashboard shows a red banner if no
+scheduler run has completed in 30 minutes.
+
+## 7. Production deployment
+
+**API (existing backend host)**
+1. Set the environment variables in section 2 (use `survey:gen-secrets` once; store the keys in
+   the host's secret manager and in a separate secure backup).
+2. Build/start command unchanged: `npm install && npm start`. Node 20+.
+3. Use MongoDB Atlas (or equivalent) with encryption at rest, TLS, IP access list, a
+   least-privilege database user with a long random password, and continuous backups (section 8).
+   **Use a standard `mongodb://host1,host2,host3/...?tls=true&replicaSet=...` connection string,
+   not `mongodb+srv://`** — the bundled MongoDB driver (6.x, via Mongoose 8) is affected by
+   advisory GHSA-qmhq-mh7j-xr7c, which only applies to SRV lookups. Atlas shows the standard
+   string under *Connect → Drivers* by choosing an older driver version. Never set `timeoutMS`
+   in the connection string (advisory GHSA-77w5-j825-v4qm).
+4. Create the first super admin (section 4), sign in, review questions and privacy wording.
+5. Health check: `GET /api/survey/public/health`.
+
+**Website (`survey-portal/`)** — served by the **main website's Netlify site** on the same domain
+(no separate site or subdomain):
+1. `frontend/netlify.toml` builds the main website, then builds the portal into
+   `frontend/dist/survey-app/` (Vite `base: /survey-app/`). Rewrites serve it at `/survey`,
+   `/survey/*`, `/admin` and `/admin/*`; every other path is the main website, as before.
+   Netlify site settings: base directory `frontend`, publish `frontend/dist`.
+2. `VITE_API_URL` (the Render API origin, already used by the main website) is used by both apps;
+   if unset, the portal build falls back to `https://dovehealthservices.onrender.com`.
+3. `connect-src` in the portal's `Content-Security-Policy` (in `frontend/netlify.toml`) must be
+   the exact API origin; update it together with `VITE_API_URL`.
+4. Set `SURVEY_PUBLIC_URL=https://<main domain>/survey` on the API (and the cron job).
+
+## 8. Backup, retention and maintenance
+
+- **Backups:** enable Atlas continuous backup / point-in-time restore (or nightly `mongodump`
+  stored encrypted off-site). Test a restore at least quarterly. Back up
+  `SURVEY_DATA_ENCRYPTION_KEY` and `SURVEY_DATA_HASH_KEY` separately from database backups.
+- **Retention:** agree periods in the compliance review, then set
+  `SURVEY_RESPONSE_RETENTION_DAYS` / `SURVEY_AUDIT_RETENTION_DAYS`; the scheduler deletes older
+  records hourly and logs the purge.
+- **Data-deletion requests:** delete the recipient (Recipients → Delete) and their responses
+  (super admin → response → Delete). Both actions are audited.
+- **Routine:** review Super Admin accounts quarterly; review the audit log for
+  `contact.revealed` and `export.responses` with `includeContacts`; watch campaign history for
+  bounces; keep dependencies patched (`npm audit`).
+- **Key rotation:** `SURVEY_JWT_SECRET` can be rotated at any time (signs everyone out). Rotating
+  the encryption key requires re-encrypting stored values; not automated.
+
+## 9. Security measures (summary)
+
+Bcrypt password hashing; DB-backed revocable sessions with idle + absolute expiry; account
+lockout; a single Super Admin role checked on every admin endpoint (retired roles refused);
+AES-256-GCM field encryption for contact data; masking in lists, exports and audit logs;
+zod validation and text sanitisation on all input; per-endpoint rate limits (submissions 60 per
+15 min per IP — sized for staff sharing one office network, configurable — login 10 per 15 min);
+invitation tokens redacted from access logs; honeypot on public forms; CSV formula-injection protection;
+helmet headers, CORS allow-list, `no-store` caching; signed webhooks; audit log of security-relevant
+actions; no IP addresses stored for respondents.
+
+**Compliance note (proposal §8):** this portal is built with HIPAA-aligned safeguards but must
+**not** be described as "HIPAA-certified" or "HIPAA-compliant". Compliance depends on the whole
+environment — data collected, vendors and BAAs (hosting, MongoDB, email), policies, access control
+and operating procedures — and a compliance review is required before launch.
+
+## 10. API reference
+
+Public (`/api/survey/public`): `GET /surveys/:type` · `GET /invitations/:token` ·
+`POST /surveys/:type/responses` · `GET /health`
+
+Auth (`/api/survey/auth`): `POST /login` · `POST /logout` · `GET /me` · `POST /change-password`
+
+Admin (`/api/survey/admin`, bearer token; permission in brackets):
+`GET /system` · `GET /overview` [analytics:read] ·
+`GET /responses`, `GET /responses/:id` [responses:read] · `POST /responses/:id/reveal-contact` [contacts:reveal] · `DELETE /responses/:id` [responses:delete] ·
+`GET /analytics/:type`, `GET /analytics/compare` [analytics:read] ·
+`GET /exports/responses.csv|xlsx`, `GET /exports/analytics.xlsx` [reports:export; `includeContacts=true` needs contacts:reveal] ·
+`GET/POST /questions`, `PUT /questions/:id`, `PATCH /questions/:id/status`, `POST /questions/reorder`, `DELETE /questions/:id` [questions:manage for writes] ·
+`GET /surveys`, `PUT /surveys/:type` [surveys:manage] ·
+`GET/POST /recipients`, `PUT/DELETE /recipients/:id`, `PATCH /recipients/:id/status`, `POST /recipients/import`, `POST /recipients/:id/reveal-contact` ·
+`GET/POST /campaigns`, `GET/PUT /campaigns/:id`, `POST /campaigns/:id/{activate,pause,resume,send,archive}`, `POST /campaigns/preview-audience`, `POST /campaigns/preview-email`, `GET /campaigns/:id/runs/:runId/invitations`, `POST /campaigns/:id/runs/:runId/retry` ·
+`GET/POST /users`, `PUT /users/:id`, `POST /users/:id/reset-password`, `GET /audit` [users:manage / audit:read]
+
+Webhook: `POST /api/survey/webhooks/resend` (Svix signature required).
+
+## 11. Tests
+
+```bash
+cd backend && npm test          # unit + end-to-end API tests against an in-memory MongoDB
+cd survey-portal && npm test    # CSV import parser
+```
+
+The backend suite covers submissions and validation, data separation, authentication, lockout and
+roles, question versioning, analytics calculations, CSV/Excel exports, masking and contact reveal,
+recipients and import, campaign scheduling (15-day cycles, pause/resume, duplicate prevention,
+crash recovery, retries, missed cycles), invitation links and webhooks. Email uses an in-memory
+transport in tests — nothing is sent.

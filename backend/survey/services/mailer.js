@@ -1,0 +1,93 @@
+// Email delivery for survey invitations.
+//
+// Transport is chosen by SURVEY_EMAIL_TRANSPORT:
+//   log    (default) nothing is sent; a one-line summary is logged. In
+//          development the invitation link is printed so flows can be tested.
+//   memory messages are kept in memory (automated tests).
+//   resend real delivery via Resend. Use only after vendor/compliance review.
+
+import crypto from "node:crypto";
+import { Resend } from "resend";
+import { config } from "../config.js";
+import { maskEmail } from "../lib/mask.js";
+
+export class EmailError extends Error {
+  constructor(message, { retryable = true } = {}) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
+
+// Exposed for tests.
+export const memoryOutbox = [];
+let testHook = null;
+export function setTestSendHook(fn) {
+  testHook = fn;
+}
+
+let resendClient = null;
+
+const PERMANENT_RESEND_ERRORS = new Set([
+  "validation_error",
+  "missing_required_field",
+  "invalid_from_address",
+  "invalid_parameter",
+  "invalid_attachment",
+  "restricted_api_key",
+  "invalid_api_key",
+  "missing_api_key",
+  "invalid_access",
+  "invalid_idempotency_key",
+  "invalid_idempotent_request",
+  "security_error",
+]);
+
+export function transportName() {
+  return config.emailTransport;
+}
+
+export async function sendEmail({ to, subject, html, text, idempotencyKey, tags = [], debugLink }) {
+  if (!to || !subject || (!html && !text)) {
+    throw new EmailError("Email is missing a recipient, subject or body.", { retryable: false });
+  }
+
+  if (config.emailTransport === "memory") {
+    if (testHook) await testHook({ to, subject });
+    const id = `mem_${crypto.randomBytes(8).toString("hex")}`;
+    memoryOutbox.push({ id, to, subject, html, text, idempotencyKey, debugLink, at: new Date() });
+    return { id };
+  }
+
+  if (config.emailTransport === "log") {
+    const id = `log_${crypto.randomBytes(8).toString("hex")}`;
+    const link = !config.isProduction && debugLink ? ` link=${debugLink}` : "";
+    console.log(`[survey-email:log] NOT SENT (log transport) to=${maskEmail(to)} subject="${subject}"${link}`);
+    return { id };
+  }
+
+  if (!resendClient) resendClient = new Resend(config.resendApiKey);
+
+  let result;
+  try {
+    result = await resendClient.emails.send(
+      {
+        from: config.emailFrom,
+        to: [to],
+        subject,
+        html,
+        text,
+        replyTo: config.emailReplyTo || undefined,
+        tags: tags.map(({ name, value }) => ({ name, value: String(value).replace(/[^A-Za-z0-9_-]/g, "_") })),
+      },
+      idempotencyKey ? { idempotencyKey } : undefined
+    );
+  } catch (err) {
+    throw new EmailError(`Email provider unreachable: ${err.message}`, { retryable: true });
+  }
+
+  if (result?.error) {
+    const code = result.error.name || result.error.code || "unknown";
+    throw new EmailError(`${code}: ${result.error.message}`, { retryable: !PERMANENT_RESEND_ERRORS.has(code) });
+  }
+  return { id: result?.data?.id || null };
+}

@@ -7,6 +7,7 @@ import {
 } from "../controllers/hero.controllers.js";
 
 import { uploadHero } from "../middleware/uploadHero.js";
+import { requireSiteAdmin } from "../middleware/authEnv.js";
 
 const router = express.Router();
 
@@ -14,12 +15,12 @@ const router = express.Router();
 router.get("/", getHero);
 
 // upload images
-router.post("/upload", uploadHero.array("images", 10), uploadHeroImage);
+router.post("/upload", requireSiteAdmin, uploadHero.array("images", 10), uploadHeroImage);
 
 // delete image
-router.delete("/delete", deleteHeroImage);
+router.delete("/delete", requireSiteAdmin, deleteHeroImage);
 
 // TEXT update
-router.put("/text", updateHeroText);
+router.put("/text", requireSiteAdmin, updateHeroText);
 
 export default router;

@@ -6,6 +6,7 @@ import {
   updateContactStatus,
   deleteContact,
 } from "../controllers/contact.controllers.js";
+import { requireSiteAdmin } from "../middleware/authEnv.js";
 
 const router = express.Router();
 
@@ -17,19 +18,19 @@ router.post("/", createContact);
 // body: { firstName, lastName, email, phone, message }
 
 /* ------------------------------------------------ */
-/* ADMIN ROUTES                                     */
+/* ADMIN ROUTES (x-admin-user / x-admin-pass)       */
 /* ------------------------------------------------ */
-router.get("/", getAllContacts); 
+router.get("/", requireSiteAdmin, getAllContacts); 
 // GET /api/contact
 
-router.get("/:id", getContactById); 
+router.get("/:id", requireSiteAdmin, getContactById); 
 // GET /api/contact/:id
 
-router.patch("/:id/status", updateContactStatus); 
+router.patch("/:id/status", requireSiteAdmin, updateContactStatus); 
 // PATCH /api/contact/:id/status
 // body: { status: "new" | "replied" | "closed" }
 
-router.delete("/:id", deleteContact); 
+router.delete("/:id", requireSiteAdmin, deleteContact); 
 // DELETE /api/contact/:id
 
 export default router;

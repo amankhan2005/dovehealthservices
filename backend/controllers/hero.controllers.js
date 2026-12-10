@@ -94,7 +94,12 @@ export const deleteHeroImage = (req, res) => {
 
   if (!filename) return res.status(400).json({ error: "Filename required" });
 
-  const filePath = path.join(heroFolder, filename);
+  // Only plain hero image names inside the hero folder (blocks "../" traversal).
+  const safeName = path.basename(String(filename));
+  if (safeName !== String(filename) || !/^hero_[\w.-]+$/.test(safeName)) {
+    return res.status(400).json({ error: "Invalid filename" });
+  }
+  const filePath = path.join(heroFolder, safeName);
 
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
 

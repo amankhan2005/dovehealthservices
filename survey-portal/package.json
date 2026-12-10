@@ -1,0 +1,25 @@
+{
+  "name": "dove-health-survey-portal",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Dove Health Employee & Client Feedback Survey Portal (survey.dovehealthservices.com)",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "vite build",
+    "preview": "vite preview --port 5174",
+    "test": "node --test \"src/**/*.test.js\""
+  },
+  "dependencies": {
+    "lucide-react": "^0.553.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "react-router-dom": "^7.13.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.14",
+    "@vitejs/plugin-react": "^5.0.4",
+    "tailwindcss": "^4.1.14",
+    "vite": "^7.1.7"
+  }
+}

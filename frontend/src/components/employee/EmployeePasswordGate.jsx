@@ -1,32 +1,56 @@
 import { useState } from "react";
 import { Lock, Eye, EyeOff, AlertCircle } from "lucide-react";
-import { EMPLOYEE_PASSWORD, EMPLOYEE_SESSION_KEY } from "../../config/employeeConfig";
+import { EMPLOYEE_SESSION_KEY } from "../../config/employeeConfig";
+import { SERVER_BASE } from "../../api/publicSettings";
+
+function storedForms() {
+  try {
+    const forms = JSON.parse(sessionStorage.getItem(EMPLOYEE_SESSION_KEY) || "null");
+    return Array.isArray(forms) ? forms : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Wraps the Employee page. Children render only once the shared password
- * has been entered. The unlock is remembered for the browser tab session.
+ * Wraps the Employee page. The shared password is verified by the API; on
+ * success the API returns the employee forms, which are passed to `children`
+ * (a function) and remembered for the browser tab session.
  */
 export default function EmployeePasswordGate({ children }) {
-  const [unlocked, setUnlocked] = useState(
-    () => sessionStorage.getItem(EMPLOYEE_SESSION_KEY) === "true"
-  );
+  const [forms, setForms] = useState(storedForms);
   const [value, setValue] = useState("");
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
+  const [checking, setChecking] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (value === EMPLOYEE_PASSWORD) {
-      sessionStorage.setItem(EMPLOYEE_SESSION_KEY, "true");
-      setUnlocked(true);
-      setError("");
-      setValue("");
-    } else {
-      setError("That password doesn't match. Check with your supervisor and try again.");
+    if (!value || checking) return;
+    setChecking(true);
+    setError("");
+    try {
+      const res = await fetch(`${SERVER_BASE}/api/employee/access`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.forms)) {
+        sessionStorage.setItem(EMPLOYEE_SESSION_KEY, JSON.stringify(data.forms));
+        setForms(data.forms);
+        setValue("");
+      } else {
+        setError(data.error || "That password doesn't match. Check with your supervisor and try again.");
+      }
+    } catch {
+      setError("We couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setChecking(false);
     }
   };
 
-  if (unlocked) return children;
+  if (forms) return children(forms);
 
   return (
     <div className="emp-gate">
@@ -178,8 +202,8 @@ export default function EmployeePasswordGate({ children }) {
             </div>
           )}
 
-          <button type="submit" className="emp-gate-submit">
-            Unlock
+          <button type="submit" className="emp-gate-submit" disabled={checking} aria-busy={checking}>
+            {checking ? "Checking…" : "Unlock"}
           </button>
         </form>
 

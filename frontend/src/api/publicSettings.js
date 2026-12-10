@@ -2,7 +2,7 @@
 
 // ✅ Safe API base with fallback
 const API_BASE =
-  import.meta.env.VITE_API_URL || "https://hearthomeagency.onrender.com";
+  import.meta.env.VITE_API_URL || "https://dovehealthservices.onrender.com";
 
 // Normalize (remove trailing slash)
 const NORMALIZED_BASE = API_BASE.replace(/\/$/, "");

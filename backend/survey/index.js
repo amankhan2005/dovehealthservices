@@ -1,0 +1,85 @@
+// Dove Health Employee & Client Feedback Survey Portal — API module.
+// Mounted by the main Express app at /api/survey.
+
+import express from "express";
+import { config, validateConfig } from "./config.js";
+import { errorHandler } from "./lib/http.js";
+import { requireAdmin, requirePasswordCurrent } from "./middleware/auth.js";
+import { adminLimiter } from "./middleware/rateLimits.js";
+import publicRoutes from "./routes/public.js";
+import authRoutes from "./routes/auth.js";
+import webhookRoutes from "./routes/webhooks.js";
+import insightRoutes from "./routes/admin/insights.js";
+import questionRoutes from "./routes/admin/questions.js";
+import recipientRoutes from "./routes/admin/recipients.js";
+import campaignRoutes from "./routes/admin/campaigns.js";
+import userRoutes from "./routes/admin/users.js";
+import { ensureSurveyDefaults } from "./services/defaults.js";
+import { startScheduler, stopScheduler } from "./services/scheduler.js";
+import { SchedulerStatus } from "./models/index.js";
+
+const configProblems = validateConfig();
+export const surveyConfigured = configProblems.length === 0;
+
+export function createSurveyRouter() {
+  const router = express.Router();
+
+  if (!surveyConfigured) {
+    console.warn(`[survey] portal API disabled until configured:\n  - ${configProblems.join("\n  - ")}`);
+    router.use((req, res) =>
+      res.status(503).json({ ok: false, message: "The feedback portal is not configured on this server yet." })
+    );
+    return router;
+  }
+
+  router.use((req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+
+  router.use("/webhooks", express.raw({ type: "*/*", limit: "256kb" }), webhookRoutes);
+  router.use("/public", express.json({ limit: "64kb" }), publicRoutes);
+  router.use("/auth", express.json({ limit: "8kb" }), authRoutes);
+
+  const admin = express.Router();
+  admin.use(adminLimiter, express.json({ limit: "2mb" }), requireAdmin, requirePasswordCurrent);
+  admin.get("/system", async (req, res, next) => {
+    try {
+      const sources = await SchedulerStatus.find({}).lean();
+      const last = sources.reduce((a, s) => (!a || (s.lastSuccessAt && s.lastSuccessAt > a) ? s.lastSuccessAt : a), null);
+      res.json({
+      ok: true,
+      emailTransport: config.emailTransport,
+      schedulerEnabled: config.schedulerEnabled,
+      publicUrl: config.publicUrl,
+      defaultIntervalDays: config.defaultIntervalDays,
+      invitationTtlDays: config.invitationTtlDays,
+      responseRetentionDays: config.responseRetentionDays,
+      webhookConfigured: !!config.resendWebhookSecret,
+        scheduler: {
+          lastSuccessAt: last,
+          // No successful tick from any source for 30 minutes (or ever).
+          stale: !last || Date.now() - new Date(last).getTime() > 30 * 60_000,
+          sources: sources.map((s) => ({ source: s._id, lastTickAt: s.lastTickAt, lastSuccessAt: s.lastSuccessAt, lastError: s.lastError, lastErrorAt: s.lastErrorAt, ticks: s.ticks, sent: s.sent })),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+  admin.use(insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes);
+  router.use("/admin", admin);
+
+  router.use((req, res) => res.status(404).json({ ok: false, message: "Not found." }));
+  router.use(errorHandler);
+  return router;
+}
+
+// Call after MongoDB is connected.
+export async function initSurvey({ scheduler = config.schedulerEnabled, source = "in-process" } = {}) {
+  if (!surveyConfigured) return;
+  await ensureSurveyDefaults();
+  if (scheduler) startScheduler({ source });
+}
+
+export { stopScheduler };
