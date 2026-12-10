@@ -40,7 +40,7 @@ export default function ScrollToTop({
   };
 
   return (
-    <div style={wrapperStyle} aria-hidden={!visible}>
+    <div className="dh-scroll-top" style={wrapperStyle} aria-hidden={!visible}>
       <button
         onClick={handleClick}
         aria-label={ariaLabel}

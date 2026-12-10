@@ -1,6 +1,7 @@
 import Enquiry from "../models/Enquiry.models.js";
 
 import { sendMail } from "../utils/sendMail.js";
+import { escapeHtml, escapeMultiline } from "../utils/escapeHtml.js";
 
 
 export const createEnquiry = async (req, res) => {
@@ -49,13 +50,13 @@ export const createEnquiry = async (req, res) => {
 
         <h2>New Enquiry Received</h2>
 
-        <p><b>Name:</b> ${name}</p>
+        <p><b>Name:</b> ${escapeHtml(name)}</p>
 
-        <p><b>Email:</b> ${email}</p>
+        <p><b>Email:</b> ${escapeHtml(email)}</p>
 
-        <p><b>Phone:</b> ${phone}</p>
+        <p><b>Phone:</b> ${escapeHtml(phone)}</p>
 
-        <p><b>Message:</b> ${message}</p>
+        <p><b>Message:</b> ${escapeMultiline(message)}</p>
 
       `,
 
@@ -78,7 +79,7 @@ export const createEnquiry = async (req, res) => {
 
         <h2>Thank you for contacting Dove Health</h2>
 
-        <p>Dear ${name},</p>
+        <p>Dear ${escapeHtml(name)},</p>
 
         <p>
 

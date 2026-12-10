@@ -1,5 +1,6 @@
  import Application from "../models/Application.models.js";
 import { sendMail } from "../utils/sendMail.js";
+import { escapeHtml, escapeMultiline } from "../utils/escapeHtml.js";
 
 import fs from "fs";
 import path from "path";
@@ -88,12 +89,12 @@ export const applyNurse = async (req, res) => {
 
         <table style="width:100%;font-size:14px;line-height:1.8;">
 
-          <tr><td><b>Name:</b></td><td>${name}</td></tr>
-          <tr><td><b>Email:</b></td><td>${email}</td></tr>
-          <tr><td><b>Phone:</b></td><td>${phone}</td></tr>
-          <tr><td><b>Location:</b></td><td>${location}</td></tr>
-          <tr><td><b>Availability:</b></td><td>${availability}</td></tr>
-          <tr><td><b>Experience:</b></td><td>${experience}</td></tr>
+          <tr><td><b>Name:</b></td><td>${escapeHtml(name)}</td></tr>
+          <tr><td><b>Email:</b></td><td>${escapeHtml(email)}</td></tr>
+          <tr><td><b>Phone:</b></td><td>${escapeHtml(phone)}</td></tr>
+          <tr><td><b>Location:</b></td><td>${escapeHtml(location)}</td></tr>
+          <tr><td><b>Availability:</b></td><td>${escapeHtml(availability)}</td></tr>
+          <tr><td><b>Experience:</b></td><td>${escapeMultiline(experience)}</td></tr>
 
         </table>
 
@@ -140,7 +141,7 @@ export const applyNurse = async (req, res) => {
             ✅ Application Received
           </h2>
 
-          <p>Dear <b>${name}</b>,</p>
+          <p>Dear <b>${escapeHtml(name)}</b>,</p>
 
           <p>
             Thank you for applying at <b>Zenithcare</b>.

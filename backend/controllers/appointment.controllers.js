@@ -1,6 +1,7 @@
 import Appointment from "../models/appointment.models.js";
 
 import { sendMail } from "../utils/sendMail.js";
+import { escapeHtml, escapeMultiline } from "../utils/escapeHtml.js";
 
 
 export async function createAppointment(req, res) {
@@ -57,12 +58,12 @@ export async function createAppointment(req, res) {
 
         <h2>New Appointment Request</h2>
 
-        <p>Name: ${name}</p>
-        <p>Email: ${email}</p>
-        <p>Phone: ${phone}</p>
-        <p>Service: ${service}</p>
-        <p>Date: ${date}</p>
-        <p>Message: ${message}</p>
+        <p>Name: ${escapeHtml(name)}</p>
+        <p>Email: ${escapeHtml(email)}</p>
+        <p>Phone: ${escapeHtml(phone)}</p>
+        <p>Service: ${escapeHtml(service)}</p>
+        <p>Date: ${escapeHtml(date)}</p>
+        <p>Message: ${escapeMultiline(message)}</p>
 
       `,
 
@@ -83,7 +84,7 @@ export async function createAppointment(req, res) {
 
       html: `
 
-        <h2>Dear ${name}</h2>
+        <h2>Dear ${escapeHtml(name)}</h2>
 
         <p>
 

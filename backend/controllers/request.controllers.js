@@ -1,5 +1,6 @@
 import NurseRequest from "../models/Request.models.js";
 import { sendMail } from "../utils/sendMail.js";
+import { escapeHtml } from "../utils/escapeHtml.js";
 
 export const createRequest = async (req, res) => {
 
@@ -39,10 +40,10 @@ export const createRequest = async (req, res) => {
     const adminHtml = `
       <h2>New Nurse Service Request</h2>
 
-      <p><b>Name:</b> ${name}</p>
-      <p><b>Email:</b> ${email || "N/A"}</p>
-      <p><b>Phone:</b> ${phone}</p>
-      <p><b>Location:</b> ${location}</p>
+      <p><b>Name:</b> ${escapeHtml(name)}</p>
+      <p><b>Email:</b> ${email ? escapeHtml(email) : "N/A"}</p>
+      <p><b>Phone:</b> ${escapeHtml(phone)}</p>
+      <p><b>Location:</b> ${escapeHtml(location)}</p>
     `;
 
 
@@ -68,7 +69,7 @@ export const createRequest = async (req, res) => {
         subject: "Request Received - Zenithcare",
 
         html: `
-          <h3>Dear ${name},</h3>
+          <h3>Dear ${escapeHtml(name)},</h3>
 
           <p>
             Thank you for requesting nursing services from Zenithcare.

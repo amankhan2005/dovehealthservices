@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   Facebook,
   Instagram,
@@ -10,21 +10,67 @@ import {
 
 import logo from "../../assets/brand/dove-health-logo-reversed.svg";
 
+// Pages that already end with their own call to action (or are the booking,
+// contact and staff pages) skip the footer's, so two never sit back to back.
+const OWN_CTA = ["/services/", "/strategies/", "/treatment-recovery", "/resources", "/book-appointment", "/contact-us", "/employee"];
+
 export default function Footer() {
+  const { pathname } = useLocation();
+  const showCta = !OWN_CTA.some((p) => pathname.startsWith(p));
+
   return (
     <footer className="dove-footer">
       <style>{`
         .dove-footer {
+          position: relative;
+          overflow: hidden;
+          isolation: isolate;
           background: var(--dh-night);
           color: rgba(255, 255, 255, 0.7);
         }
+        .dove-footer-mark {
+          position: absolute;
+          z-index: -1;
+          left: -60px;
+          bottom: -90px;
+          width: clamp(260px, 30vw, 440px);
+          opacity: 0.045;
+          background-color: #fff;
+        }
+        /* Closing call to action */
+        .dove-footer-cta {
+          max-width: calc(var(--dh-container-wide) + var(--dh-gutter) * 2);
+          margin: 0 auto;
+          padding: clamp(56px, 7vw, 96px) var(--dh-gutter) clamp(44px, 5vw, 64px);
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 28px 64px;
+          align-items: end;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+        }
+        @media (min-width: 960px) { .dove-footer-cta { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); } }
+        .dove-footer-cta .dh-kicker { color: #9fbad6; }
+        .dove-footer-cta__title {
+          margin: 0;
+          max-width: 18ch;
+          font-family: var(--dh-font-serif);
+          font-size: clamp(2rem, 1.4rem + 2vw, 3.25rem);
+          font-weight: 400;
+          line-height: 1.05;
+          letter-spacing: -0.022em;
+          color: #fff;
+          text-wrap: balance;
+        }
+        .dove-footer-cta__title em { font-style: italic; color: #c9d7e6; }
+        .dove-footer-cta__actions { display: flex; flex-wrap: wrap; gap: 12px; }
+        @media (min-width: 960px) { .dove-footer-cta__actions { justify-content: flex-end; } }
 
         .dove-footer-topline { display: none; }
 
         .dove-footer-grid {
           max-width: calc(var(--dh-container-wide) + var(--dh-gutter) * 2);
           margin: 0 auto;
-          padding: clamp(64px, 8vw, 104px) var(--dh-gutter) clamp(48px, 6vw, 72px);
+          padding: clamp(48px, 6vw, 80px) var(--dh-gutter) clamp(48px, 6vw, 72px);
           display: grid;
           grid-template-columns: minmax(0, 4fr) minmax(0, 2fr) minmax(0, 2fr) minmax(0, 3fr);
           gap: 48px clamp(32px, 4vw, 64px);
@@ -92,7 +138,12 @@ export default function Footer() {
           transition: color 0.2s;
         }
 
-        .dove-footer-links a:hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
+        .dove-footer-links a {
+          background: linear-gradient(currentColor, currentColor) left bottom / 0% 1px no-repeat;
+          padding-bottom: 2px;
+          transition: color 0.2s, background-size 0.4s var(--dh-ease-out);
+        }
+        .dove-footer-links a:hover { color: #fff; background-size: 100% 1px; }
 
         .dove-footer-contact { display: grid; gap: 14px; }
 
@@ -151,6 +202,28 @@ export default function Footer() {
       `}</style>
 
       <div className="dove-footer-topline" />
+      <span className="dh-dove-mark dove-footer-mark" aria-hidden="true" />
+
+      {/* CLOSING CALL TO ACTION (existing contact routes only) */}
+      {showCta && (
+      <div className="dove-footer-cta">
+        <div>
+          <p className="dh-kicker">Dove Health · Baltimore, Maryland</p>
+          <h2 className="dove-footer-cta__title">
+            Book an appointment or talk with our <em>care team</em>.
+          </h2>
+        </div>
+        <div className="dove-footer-cta__actions">
+          <Link to="/book-appointment" className="dh-btn dh-btn--light">
+            Book Appointment
+          </Link>
+          <a href="tel:+14109882335" className="dh-btn dh-btn--outline-light">
+            <Phone size={16} aria-hidden="true" />
+            +1 (410) 988-2335
+          </a>
+        </div>
+      </div>
+      )}
 
       <div className="dove-footer-grid">
         {/* BRAND */}

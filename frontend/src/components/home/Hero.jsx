@@ -1,11 +1,13 @@
 import { useState, useEffect } from "react";
-import { Phone } from "lucide-react";
+import { Phone, ShieldCheck } from "lucide-react";
 import ArrowIcon from "../ui/ArrowIcon";
 import heroImg from "../../assets/hero/hero-session-wide.webp";
 import heroImgSm from "../../assets/hero/hero-session-wide-760.webp";
 
+const SLIDE_MS = 5000;
+
 const HERO_CSS = `
-  /* Split hero: copy on warm paper, photograph running to the viewport edge. */
+  /* Split hero: copy on warm paper, the photograph running to the window edge. */
   .home-hero {
     position: relative;
     background: var(--dh-paper);
@@ -18,19 +20,71 @@ const HERO_CSS = `
   }
 
   .home-hero__copy {
+    position: relative;
+    z-index: 1;
     padding: clamp(48px, 9vw, 96px) var(--dh-gutter) clamp(56px, 8vw, 88px);
   }
 
-  .home-hero__media { position: relative; margin: 0; }
+  .home-hero__media {
+    position: relative;
+    margin: 0;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+    background: var(--dh-paper-2);
+    animation: dh-unveil 1.3s var(--dh-ease-out) 0.15s both;
+  }
+
+  .home-hero__depth { position: absolute; inset: 0; }
 
   .home-hero__media img {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100%;
     height: 100%;
-    aspect-ratio: 4 / 3;
     object-fit: cover;
     object-position: 45% 30%;
+    animation: dh-settle 2.2s var(--dh-ease-out) 0.15s both;
   }
+
+  /* A light navy wash at the foot of the photo seats the credentials note. */
+  .home-hero__media::after {
+    content: "";
+    position: absolute;
+    inset: 55% 0 0 0;
+    background: linear-gradient(to top, rgba(12, 36, 64, 0.45), transparent);
+    pointer-events: none;
+  }
+
+  .home-hero__note {
+    position: absolute;
+    z-index: 1;
+    left: clamp(16px, 3vw, 36px);
+    bottom: clamp(16px, 3vw, 36px);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    max-width: min(360px, calc(100% - 32px));
+    padding: 14px 18px 14px 14px;
+    border-radius: var(--dh-radius-lg);
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 18px 40px -22px rgba(12, 36, 64, 0.6);
+    animation: dh-rise 0.9s var(--dh-ease-out) 0.9s both;
+  }
+
+  .home-hero__note-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--dh-radius);
+    background: var(--dh-sky-50);
+    color: var(--dh-brand);
+  }
+
+  .home-hero__note strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--dh-ink); }
+  .home-hero__note span { display: block; font-size: 12.5px; line-height: 1.4; color: var(--dh-muted); }
 
   @media (min-width: 1024px) {
     .home-hero__grid {
@@ -45,64 +99,76 @@ const HERO_CSS = `
       padding-right: clamp(32px, 4vw, 72px);
     }
 
-    .home-hero__media img { aspect-ratio: auto; position: absolute; inset: 0; }
+    .home-hero__media { aspect-ratio: auto; }
   }
 
   .home-hero__stack { display: grid; }
   .home-hero__stack > * { grid-area: 1 / 1; visibility: hidden; }
   .home-hero__stack > .is-active { visibility: visible; }
 
-  .home-hero__animate { animation: home-hero-in 0.6s var(--dh-ease) both; }
-  .home-hero__animate.d1 { animation-delay: 0.05s; }
-  .home-hero__animate.d2 { animation-delay: 0.1s; }
-
-  @keyframes home-hero-in {
-    from { opacity: 0; transform: translateY(10px); }
-    to { opacity: 1; transform: none; }
-  }
+  .home-hero__animate { animation: dh-rise 0.8s var(--dh-ease-out) both; }
+  .home-hero__animate.d1 { animation-delay: 0.06s; }
+  .home-hero__animate.d2 { animation-delay: 0.14s; }
 
   /* Sized to the copy column so every slide's headline sets on two lines
      (no reserved empty line when the slides rotate). */
   .home-hero__copy { container-type: inline-size; }
-  .home-hero__title { white-space: pre-line; font-size: clamp(2.2rem, 10.4cqi, 4.6rem); }
+  .home-hero__title { white-space: pre-line; font-size: clamp(2.4rem, 11.6cqi, 5.2rem); }
+  .home-hero__title em { display: inline-block; padding-right: 0.06em; }
 
   .home-hero__desc { margin-top: 28px; max-width: 46ch; }
   .home-hero__desc > p { margin: 0; }
 
   .home-hero__ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 40px; }
+  .home-hero__ctas .dh-btn { min-height: 54px; padding: 0 26px; }
 
+  /* Slide indicators: each bar fills over the slide's display time. */
   .home-hero__dots {
     display: flex;
-    gap: 8px;
+    gap: 10px;
     margin-top: clamp(40px, 6vw, 64px);
   }
 
   .home-hero__dot {
     position: relative;
-    width: 48px;
-    height: 20px;
+    width: 56px;
+    height: 24px;
     padding: 0;
     border: 0;
     background: transparent;
     cursor: pointer;
   }
 
-  .home-hero__dot::before {
+  .home-hero__dot::before,
+  .home-hero__dot > span {
     content: "";
     position: absolute;
     left: 0;
-    right: 0;
     top: 50%;
     height: 2px;
     transform: translateY(-50%);
-    background: var(--dh-line-strong);
-    transition: background-color 0.3s;
   }
 
-  .home-hero__dot.is-active::before { background: var(--dh-brand); }
+  .home-hero__dot::before { right: 0; background: var(--dh-line-strong); }
+  .home-hero__dot > span { width: 0; background: var(--dh-brand); }
+  .home-hero__dot.is-active > span { width: 100%; animation: home-hero-fill ${SLIDE_MS}ms linear both; }
+  .home-hero.is-paused .home-hero__dot.is-active > span { animation-play-state: paused; }
+
+  @keyframes home-hero-fill {
+    from { width: 0; }
+    to { width: 100%; }
+  }
 
   @media (max-width: 520px) {
     .home-hero__ctas .dh-btn { flex: 1 1 100%; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .home-hero__media,
+    .home-hero__media img,
+    .home-hero__note,
+    .home-hero__animate,
+    .home-hero__dot.is-active > span { animation: none !important; }
   }
 `;
 
@@ -129,14 +195,14 @@ export default function Hero() {
 
     const interval = setInterval(() => {
       setIndex((prev) => (prev + 1) % slides.length);
-    }, 5000);
+    }, SLIDE_MS);
 
     return () => clearInterval(interval);
-  }, [paused, slides.length]);
+  }, [paused, slides.length, index]);
 
   return (
     <section
-      className="home-hero"
+      className={`home-hero${paused ? " is-paused" : ""}`}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -161,15 +227,20 @@ export default function Hero() {
           </div>
 
           <h1 className="dh-display home-hero__title home-hero__stack">
-            {slides.map((slide, i) => (
-              <span
-                key={`title-${i}-${index}`}
-                className={i === index ? "is-active home-hero__animate d1" : undefined}
-                aria-hidden={i !== index}
-              >
-                {slide.title}
-              </span>
-            ))}
+            {slides.map((slide, i) => {
+              const [first, second] = slide.title.split("\n");
+              return (
+                <span
+                  key={`title-${i}-${index}`}
+                  className={i === index ? "is-active home-hero__animate d1" : undefined}
+                  aria-hidden={i !== index}
+                >
+                  {first}
+                  {"\n"}
+                  <em>{second}</em>
+                </span>
+              );
+            })}
           </h1>
 
           <div className="home-hero__desc home-hero__stack">
@@ -198,27 +269,40 @@ export default function Hero() {
           <div className="home-hero__dots">
             {slides.map((_, i) => (
               <button
-                key={i}
+                key={`${i}-${index}`}
                 onClick={() => setIndex(i)}
                 className={`home-hero__dot${i === index ? " is-active" : ""}`}
                 aria-label={`Show slide ${i + 1}`}
                 aria-current={i === index ? "true" : undefined}
-              />
+              >
+                <span aria-hidden="true" />
+              </button>
             ))}
           </div>
         </div>
 
-        <figure className="home-hero__media" aria-hidden="true">
-          <img
-            src={heroImg}
-            srcSet={`${heroImgSm} 760w, ${heroImg} 1400w`}
-            sizes="(min-width: 1024px) 50vw, 100vw"
-            alt=""
-            width={1400}
-            height={1375}
-            fetchPriority="high"
-            decoding="async"
-          />
+        <figure className="home-hero__media">
+          <div className="home-hero__depth dh-parallax" aria-hidden="true">
+            <img
+              src={heroImg}
+              srcSet={`${heroImgSm} 760w, ${heroImg} 1400w`}
+              sizes="(min-width: 1024px) 50vw, 100vw"
+              alt=""
+              width={1400}
+              height={1375}
+              fetchPriority="high"
+              decoding="async"
+            />
+          </div>
+          <figcaption className="home-hero__note">
+            <span className="home-hero__note-icon" aria-hidden="true">
+              <ShieldCheck size={20} />
+            </span>
+            <span>
+              <strong>Joint Commission accredited</strong>
+              <span>Licensed Maryland behavioral health provider</span>
+            </span>
+          </figcaption>
         </figure>
       </div>
     </section>

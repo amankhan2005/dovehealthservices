@@ -1,6 +1,6 @@
 import { NavLink, useLocation } from "react-router-dom";
 import { useState, useEffect, useRef } from "react";
-import { ChevronDown, Menu, X, CalendarCheck } from "lucide-react";
+import { ChevronDown, Menu, X, CalendarCheck, Phone } from "lucide-react";
 import logo from "../../assets/brand/dove-health-logo.svg";
 
 const HEADER_CSS = `
@@ -9,12 +9,18 @@ const HEADER_CSS = `
     inset: 0 0 auto 0;
     z-index: 50;
     height: var(--dh-header-h);
-    background: #fff;
+    background: rgba(255, 255, 255, 0.97);
     border-bottom: 1px solid var(--dh-line);
-    transition: box-shadow 0.3s var(--dh-ease);
+    transition: height 0.45s var(--dh-ease-out), box-shadow 0.45s var(--dh-ease-out), background-color 0.3s;
   }
 
-  .dh-header.is-scrolled { box-shadow: 0 8px 24px -20px rgba(15, 37, 64, 0.45); }
+  @supports (backdrop-filter: blur(1px)) {
+    .dh-header { background: rgba(255, 255, 255, 0.9); backdrop-filter: saturate(1.4) blur(14px); }
+  }
+
+  /* Compact once the page scrolls: shorter bar, smaller logo, a soft shadow. */
+  .dh-header.is-scrolled { height: 76px; box-shadow: 0 10px 30px -24px rgba(15, 37, 64, 0.5); }
+  .dh-header.is-open { height: var(--dh-header-h); background: #fff; }
 
   .dh-header__bar {
     height: 100%;
@@ -36,11 +42,17 @@ const HEADER_CSS = `
     width: auto;
     max-width: none;
     user-select: none;
+    transform-origin: left center;
+    transition: transform 0.45s var(--dh-ease-out);
   }
 
   @media (min-width: 640px) { .dh-header__logo img { height: 78px; } }
   @media (min-width: 1280px) { .dh-header__logo img { height: 90px; } }
   @media (min-width: 1536px) { .dh-header__logo img { height: 100px; } }
+
+  .dh-header.is-scrolled:not(.is-open) .dh-header__logo img { transform: scale(0.74); }
+  @media (min-width: 1280px) { .dh-header.is-scrolled:not(.is-open) .dh-header__logo img { transform: scale(0.66); } }
+  @media (min-width: 1536px) { .dh-header.is-scrolled:not(.is-open) .dh-header__logo img { transform: scale(0.6); } }
 
   /* Desktop navigation */
   .dh-nav {
@@ -50,11 +62,11 @@ const HEADER_CSS = `
     height: 100%;
     align-items: center;
     justify-content: flex-end;
-    gap: 4px;
+    gap: 2px;
   }
 
   @media (min-width: 1280px) { .dh-nav { display: flex; } }
-  @media (min-width: 1536px) { .dh-nav { gap: 10px; } }
+  @media (min-width: 1536px) { .dh-nav { gap: 8px; } }
 
   .dh-nav > .relative { height: 100%; display: flex; align-items: center; }
 
@@ -75,11 +87,12 @@ const HEADER_CSS = `
     color: var(--dh-ink-2);
     text-decoration: none;
     cursor: pointer;
-    transition: color 0.2s;
+    transition: color 0.25s;
   }
 
   .dh-nav__item:hover { color: var(--dh-ink); }
 
+  /* Underline grows from the centre; the active page keeps a brand-blue rule. */
   .dh-nav__item::after {
     content: "";
     position: absolute;
@@ -87,17 +100,16 @@ const HEADER_CSS = `
     right: 12px;
     bottom: -1px;
     height: 2px;
-    background: var(--dh-brand);
+    background: var(--dh-line-strong);
     transform: scaleX(0);
-    transform-origin: left;
-    transition: transform 0.25s var(--dh-ease);
+    transition: transform 0.4s var(--dh-ease-out), background-color 0.25s;
   }
 
-  .dh-nav__item:hover::after { transform: scaleX(1); background: var(--dh-line-strong); }
+  .dh-nav__item:hover::after { transform: scaleX(1); }
   .dh-nav__item.is-active { color: var(--dh-ink); font-weight: 600; }
   .dh-nav__item.is-active::after { transform: scaleX(1); background: var(--dh-brand); }
 
-  .dh-nav__item .chev { color: var(--dh-muted); transition: transform 0.25s var(--dh-ease); }
+  .dh-nav__item .chev { color: var(--dh-muted); transition: transform 0.35s var(--dh-ease-out); }
   .dh-nav__item[aria-expanded="true"] .chev { transform: rotate(180deg); }
 
   .dh-dropdown {
@@ -105,24 +117,29 @@ const HEADER_CSS = `
     top: calc(100% + 1px);
     left: 0;
     z-index: 50;
-    width: 240px;
-    padding: 8px 0;
+    width: 260px;
+    padding: 10px;
     border: 1px solid var(--dh-line);
     border-top: 2px solid var(--dh-brand);
-    border-radius: 0 0 var(--dh-radius) var(--dh-radius);
+    border-radius: 0 0 var(--dh-radius-lg) var(--dh-radius-lg);
     background: #fff;
-    box-shadow: var(--dh-shadow-md);
-    animation: dh-drop 0.2s var(--dh-ease);
+    box-shadow: 0 30px 50px -30px rgba(15, 37, 64, 0.4);
+    transform-origin: top left;
+    animation: dh-drop 0.32s var(--dh-ease-out);
   }
 
   @keyframes dh-drop {
-    from { opacity: 0; transform: translateY(-4px); }
+    from { opacity: 0; transform: translateY(-6px) scale(0.98); }
     to { opacity: 1; transform: none; }
   }
 
   .dh-dropdown__link {
-    display: block;
-    padding: 11px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 12px;
+    border-radius: var(--dh-radius);
     font-size: 14.5px;
     font-weight: 500;
     white-space: nowrap;
@@ -131,12 +148,37 @@ const HEADER_CSS = `
     transition: color 0.2s, background-color 0.2s;
   }
 
-  .dh-dropdown__link:hover { color: var(--dh-ink); background: var(--dh-paper); }
-  .dh-dropdown__link.is-active { color: var(--dh-brand); font-weight: 600; box-shadow: inset 2px 0 0 var(--dh-brand); }
+  .dh-dropdown__link::after {
+    content: "→";
+    font-size: 14px;
+    color: var(--dh-brand);
+    opacity: 0;
+    transform: translateX(-6px);
+    transition: opacity 0.25s, transform 0.35s var(--dh-ease-out);
+  }
 
-  .dh-header__cta { display: none; flex-shrink: 0; margin-left: 16px; }
+  .dh-dropdown__link:hover { color: var(--dh-ink); background: var(--dh-paper); }
+  .dh-dropdown__link:hover::after { opacity: 1; transform: none; }
+  .dh-dropdown__link.is-active { color: var(--dh-brand); font-weight: 600; background: var(--dh-sky-50); }
+
+  .dh-header__cta { display: none; flex-shrink: 0; align-items: center; gap: 22px; margin-left: 16px; }
   @media (min-width: 1280px) { .dh-header__cta { display: flex; } }
   .dh-header__cta .dh-btn { min-height: 46px; padding: 0 20px; font-size: 14.5px; }
+
+  .dh-header__phone {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--dh-ink);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color 0.2s;
+  }
+  .dh-header__phone svg { color: var(--dh-dove); }
+  .dh-header__phone:hover { color: var(--dh-brand); }
+  @media (min-width: 1536px) { .dh-header__phone { display: inline-flex; } }
 
   /* Mobile */
   .dh-menu-btn {
@@ -151,22 +193,29 @@ const HEADER_CSS = `
     border-radius: var(--dh-radius);
     background: #fff;
     color: var(--dh-ink);
+    font-family: var(--dh-font-sans);
+    font-size: 14px;
+    font-weight: 600;
     cursor: pointer;
-    transition: border-color 0.2s;
+    transition: border-color 0.2s, background-color 0.2s;
   }
 
   .dh-menu-btn:hover { border-color: var(--dh-ink); }
   @media (min-width: 1280px) { .dh-menu-btn { display: none; } }
 
   .dh-mobile {
-    max-height: calc(100vh - var(--dh-header-h));
-    max-height: calc(100dvh - var(--dh-header-h));
+    height: calc(100vh - var(--dh-header-h));
+    height: calc(100dvh - var(--dh-header-h));
     overflow-y: auto;
     overscroll-behavior: contain;
     background: #fff;
     border-top: 1px solid var(--dh-line);
-    box-shadow: 0 30px 40px -30px rgba(15, 37, 64, 0.35);
-    animation: dh-drop 0.22s var(--dh-ease);
+    animation: dh-sheet 0.45s var(--dh-ease-out);
+  }
+
+  @keyframes dh-sheet {
+    from { opacity: 0; clip-path: inset(0 0 100% 0); }
+    to { opacity: 1; clip-path: inset(0 0 0 0); }
   }
 
   @media (min-width: 1280px) { .dh-mobile { display: none; } }
@@ -179,6 +228,21 @@ const HEADER_CSS = `
     flex-direction: column;
   }
 
+  .dh-mobile__nav > * { animation: dh-mobile-item 0.5s var(--dh-ease-out) both; }
+  .dh-mobile__nav > :nth-child(2) { animation-delay: 0.03s; }
+  .dh-mobile__nav > :nth-child(3) { animation-delay: 0.06s; }
+  .dh-mobile__nav > :nth-child(4) { animation-delay: 0.09s; }
+  .dh-mobile__nav > :nth-child(5) { animation-delay: 0.12s; }
+  .dh-mobile__nav > :nth-child(6) { animation-delay: 0.15s; }
+  .dh-mobile__nav > :nth-child(7) { animation-delay: 0.18s; }
+  .dh-mobile__nav > :nth-child(8) { animation-delay: 0.21s; }
+  .dh-mobile__nav > :nth-child(n+9) { animation-delay: 0.24s; }
+
+  @keyframes dh-mobile-item {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+  }
+
   .dh-mobile__nav > a.dh-mobile__link,
   .dh-mobile__nav > div { border-bottom: 1px solid var(--dh-line); }
 
@@ -187,26 +251,50 @@ const HEADER_CSS = `
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    padding: 17px 2px;
+    padding: 18px 2px;
     border: 0;
     background: transparent;
-    font-family: var(--dh-font-sans);
-    font-size: 17px;
-    font-weight: 500;
+    font-family: var(--dh-font-serif);
+    font-size: 23px;
+    font-weight: 400;
+    letter-spacing: -0.01em;
     color: var(--dh-ink);
     text-align: left;
     text-decoration: none;
     cursor: pointer;
   }
 
-  .dh-mobile__link.is-active { color: var(--dh-brand); font-weight: 600; }
-  .dh-mobile__link .chev { color: var(--dh-muted); transition: transform 0.25s var(--dh-ease); }
+  .dh-mobile__link.is-active { color: var(--dh-brand); font-style: italic; }
+  .dh-mobile__link .chev { color: var(--dh-muted); transition: transform 0.35s var(--dh-ease-out); }
   .dh-mobile__link[aria-expanded="true"] .chev { transform: rotate(180deg); }
 
-  .dh-mobile__sub { display: flex; flex-direction: column; padding: 0 0 12px 14px; border-left: 2px solid var(--dh-line); margin: 0 0 12px 2px; }
-  .dh-mobile__sub .dh-dropdown__link { padding: 10px 14px; }
+  /* Sub-menus open smoothly (grid-row technique) and are inert while closed. */
+  .dh-mobile__collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.4s var(--dh-ease-out); }
+  .dh-mobile__collapse.is-open { grid-template-rows: 1fr; }
+  .dh-mobile__collapse > div { overflow: hidden; }
 
-  .dh-mobile__cta { margin-top: 20px; }
+  .dh-mobile__sub { display: flex; flex-direction: column; padding: 0 0 12px 14px; border-left: 2px solid var(--dh-line); margin: 0 0 14px 2px; }
+  .dh-mobile__sub .dh-dropdown__link { padding: 10px 12px; font-size: 15.5px; }
+
+  .dh-mobile__cta { margin-top: 24px; }
+
+  .dh-mobile__contact {
+    display: grid;
+    gap: 6px;
+    margin-top: 22px;
+    font-size: 14.5px;
+    color: var(--dh-muted);
+  }
+  .dh-mobile__contact a { color: var(--dh-ink); font-weight: 600; text-decoration: none; }
+
+  /* While the mobile menu is open, the floating chat / back-to-top buttons step aside. */
+  body:has(.dh-mobile) .dh-chat__launcher,
+  body:has(.dh-mobile) .dh-scroll-top { visibility: hidden; opacity: 0; pointer-events: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dh-mobile, .dh-mobile__nav > *, .dh-dropdown { animation: none !important; }
+    .dh-header, .dh-header__logo img { transition: none; }
+  }
 `;
 
 export default function Header() {
@@ -226,6 +314,14 @@ export default function Header() {
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
+
+  // Keep the page behind the open mobile menu from scrolling.
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [menuOpen]);
 
   // Close menus on route change
   useEffect(() => {
@@ -279,7 +375,7 @@ export default function Header() {
   const mobileLinkClass = ({ isActive }) => `dh-mobile__link${isActive ? " is-active" : ""}`;
 
   return (
-    <header className={`dh-header${isScrolled || menuOpen ? " is-scrolled" : ""}`}>
+    <header className={`dh-header${isScrolled ? " is-scrolled" : ""}${menuOpen ? " is-open" : ""}`}>
       <style>{HEADER_CSS}</style>
 
       <div className="dh-header__bar">
@@ -384,6 +480,10 @@ export default function Header() {
 
         {/* ── CTA ── */}
         <div className="dh-header__cta">
+          <a href="tel:+14109882335" className="dh-header__phone">
+            <Phone size={16} aria-hidden="true" />
+            (410) 988-2335
+          </a>
           <NavLink to="/book-appointment" className="dh-btn dh-btn--primary">
             Book Appointment
           </NavLink>
@@ -396,7 +496,8 @@ export default function Header() {
           aria-label="Toggle menu"
           aria-expanded={menuOpen}
         >
-          {menuOpen ? <X size={22} /> : <Menu size={22} />}
+          {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          <span aria-hidden="true">{menuOpen ? "Close" : "Menu"}</span>
         </button>
       </div>
 
@@ -422,8 +523,9 @@ export default function Header() {
                 Strategies
                 <ChevronDown size={18} className="chev" />
               </button>
-              {mobileDropdown === "strategies" && (
-                <div className="dh-mobile__sub">
+              <div className={`dh-mobile__collapse${mobileDropdown === "strategies" ? " is-open" : ""}`} inert={mobileDropdown !== "strategies"}>
+                <div>
+                  <div className="dh-mobile__sub">
                   <NavLink to="/strategies/personal-objective" className={dropdownItemClass}>
                     Personal Objective
                   </NavLink>
@@ -433,8 +535,9 @@ export default function Header() {
                   <NavLink to="/strategies/doctor-visits" className={dropdownItemClass}>
                     Doctor Visits
                   </NavLink>
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
 
             {/* Mobile Services */}
@@ -447,8 +550,9 @@ export default function Header() {
                 Services
                 <ChevronDown size={18} className="chev" />
               </button>
-              {mobileDropdown === "services" && (
-                <div className="dh-mobile__sub">
+              <div className={`dh-mobile__collapse${mobileDropdown === "services" ? " is-open" : ""}`} inert={mobileDropdown !== "services"}>
+                <div>
+                  <div className="dh-mobile__sub">
                   <NavLink to="/services/omhc" className={dropdownItemClass}>
                     OMHC
                   </NavLink>
@@ -461,8 +565,9 @@ export default function Header() {
                   <NavLink to="/services/personal-counselling" className={dropdownItemClass}>
                     Personal Counseling
                   </NavLink>
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
 
             <NavLink to="/treatment-recovery" className={mobileLinkClass}>
@@ -489,6 +594,11 @@ export default function Header() {
               <CalendarCheck size={18} />
               Book Appointment
             </NavLink>
+
+            <p className="dh-mobile__contact">
+              <span>Call us</span>
+              <a href="tel:+14109882335">+1 (410) 988-2335</a>
+            </p>
           </nav>
         </div>
       )}

@@ -1,6 +1,6 @@
 // GetInTouch.jsx
 import { useRef, useState } from "react";
-import { Mail, MapPin, Send, CheckCircle2, AlertCircle } from "lucide-react";
+import { Mail, MapPin, Phone, Send, CheckCircle2, AlertCircle } from "lucide-react";
 import MathCaptcha from "./MathCaptcha.jsx";
 import ArrowIcon from "../ui/ArrowIcon";
 
@@ -59,18 +59,27 @@ const CONTACT_CSS = `
     .home-channel__text { font-size: 15px; }
   }
 
+  .home-contact { background: var(--dh-paper); }
+  .home-contact .home-channel { border-color: var(--dh-line-strong); }
+
   .home-contact__card {
-    padding: clamp(24px, 3.5vw, 44px);
+    position: relative;
+    padding: clamp(24px, 3.5vw, 48px);
     border: 1px solid var(--dh-line);
+    border-top: 3px solid var(--dh-brand);
     border-radius: var(--dh-radius-lg);
-    background: var(--dh-paper);
+    background: #fff;
+    box-shadow: 0 40px 80px -50px rgba(15, 37, 64, 0.35);
   }
 
   .home-contact__form-title {
     margin-bottom: 26px;
     padding-bottom: 20px;
     border-bottom: 1px solid var(--dh-line);
-    font-size: 1.35rem;
+    font-family: var(--dh-font-serif);
+    font-size: 1.75rem;
+    font-weight: 400;
+    letter-spacing: -0.015em;
   }
 `;
 
@@ -146,6 +155,16 @@ export default function GetInTouch() {
           </p>
 
           <div className="home-contact__channels">
+            <a href="tel:+14109882335" className="home-channel">
+              <div className="home-channel__icon">
+                <Phone size={20} />
+              </div>
+              <span className="home-channel__text">
+                <span className="home-channel__label">Call</span>
+                +1 (410) 988-2335
+              </span>
+              <span className="home-channel__go" aria-hidden="true"><ArrowIcon /></span>
+            </a>
             <a href="mailto:careteam@dovehealthservices.com" className="home-channel">
               <div className="home-channel__icon">
                 <Mail size={20} />

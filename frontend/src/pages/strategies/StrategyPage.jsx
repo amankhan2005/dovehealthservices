@@ -8,10 +8,13 @@ const STRATEGY_CSS = `
 
   .strategy-intro__statement {
     margin: 0;
-    font-size: clamp(1.35rem, 1.05rem + 1.1vw, 2.05rem);
-    font-weight: 500;
-    line-height: 1.4;
-    letter-spacing: -0.02em;
+    padding-left: clamp(20px, 3vw, 36px);
+    border-left: 2px solid var(--dh-accent-soft);
+    font-family: var(--dh-font-serif);
+    font-size: clamp(1.5rem, 1.15rem + 1.2vw, 2.3rem);
+    font-weight: 400;
+    line-height: 1.32;
+    letter-spacing: -0.014em;
     color: var(--dh-ink);
     text-wrap: pretty;
   }
@@ -39,8 +42,40 @@ const STRATEGY_CSS = `
     .strategy-pillar:first-child { border-top: 0; padding-top: 0; }
   }
 
-  .strategy-pillar svg { color: #9fbad6; margin-bottom: 26px; }
-  .strategy-pillar h3 { margin-bottom: 12px; }
+  .strategy-pillars-section {
+    background:
+      radial-gradient(70% 120% at 100% 0%, rgba(67, 101, 133, 0.32), transparent 60%),
+      var(--dh-night);
+  }
+
+  .strategy-pillar__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 28px;
+  }
+
+  .strategy-pillar__icon {
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 50%;
+    color: #9fbad6;
+    transition: background-color 0.4s var(--dh-ease-out), color 0.4s, border-color 0.4s;
+  }
+
+  .strategy-pillar:hover .strategy-pillar__icon { background: #fff; border-color: #fff; color: var(--dh-night); }
+
+  .strategy-pillar__num {
+    font-family: var(--dh-font-serif);
+    font-size: 22px;
+    font-style: italic;
+    color: var(--dh-accent-soft);
+  }
+
+  .strategy-pillar h3 { margin-bottom: 12px; font-family: var(--dh-font-serif); font-size: 1.55rem; font-weight: 400; letter-spacing: -0.01em; }
 
   .strategy-pillar p {
     margin: 0;
@@ -50,6 +85,7 @@ const STRATEGY_CSS = `
   }
 
   .strategy-closing .dh-prose > p { font-size: 18px; }
+  .strategy-closing__rule { height: 1px; margin-bottom: clamp(40px, 5vw, 64px); background: var(--dh-ink); }
 `;
 
 const CARD_ICONS = [HeartHandshake, Sprout, Sun];
@@ -95,7 +131,7 @@ export default function StrategyPage({
       </section>
 
       {/* CARDS */}
-      <section className="dh-section dh-section--night dh-on-dark">
+      <section className="dh-section dh-section--night dh-on-dark strategy-pillars-section">
         <div className="dh-container">
           <ul className="strategy-pillars">
             {cards.map((card, i) => {
@@ -107,7 +143,14 @@ export default function StrategyPage({
                   data-reveal
                   style={{ "--dh-reveal-delay": `${i * 80}ms` }}
                 >
-                  <Icon size={30} strokeWidth={1.5} aria-hidden="true" />
+                  <div className="strategy-pillar__top">
+                    <span className="strategy-pillar__icon">
+                      <Icon size={24} strokeWidth={1.5} aria-hidden="true" />
+                    </span>
+                    <span className="strategy-pillar__num" aria-hidden="true">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                  </div>
                   <h3 className="dh-h3">{card.title}</h3>
                   <p>{card.desc}</p>
                 </li>
@@ -119,6 +162,9 @@ export default function StrategyPage({
 
       {/* CLOSING */}
       <section className="dh-section strategy-closing">
+        <div className="dh-container">
+          <div className="strategy-closing__rule" data-reveal="rule" aria-hidden="true" />
+        </div>
         <div className="dh-container dh-grid">
           <h2 className="dh-h2 dh-col-5" data-reveal>{closingTitle}</h2>
           <div className="dh-prose dh-col-7" data-reveal style={{ "--dh-reveal-delay": "80ms" }}>

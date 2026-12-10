@@ -13,18 +13,51 @@ const SERVICE_PAGE_CSS = `
 
   .svc-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--dh-ink); }
 
-  .svc-item { border-bottom: 1px solid var(--dh-line-strong); }
+  .svc-item { position: relative; border-bottom: 1px solid var(--dh-line-strong); }
+
+  /* The open row is marked by a brand rule along its top edge. */
+  .svc-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -1px;
+    height: 2px;
+    background: var(--dh-brand);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.6s var(--dh-ease-out);
+  }
+
+  .svc-item.is-open::before { transform: scaleX(1); }
 
   .svc-item__row {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-columns: 56px minmax(0, 1fr);
     gap: 4px 12px;
-    padding: 26px 0;
+    padding: 30px 0;
   }
 
-  .svc-item__row .dh-index { padding-top: 4px; }
+  .svc-item__row .dh-index {
+    padding-top: 2px;
+    font-family: var(--dh-font-serif);
+    font-size: 19px;
+    font-style: italic;
+    font-weight: 400;
+    letter-spacing: 0;
+  }
 
-  .svc-item__title { margin: 0; font-size: 1.25rem; }
+  .svc-item__title {
+    margin: 0;
+    font-family: var(--dh-font-serif);
+    font-size: clamp(1.4rem, 1.2rem + 0.6vw, 1.75rem);
+    font-weight: 400;
+    letter-spacing: -0.012em;
+    transition: color 0.3s;
+  }
+
+  .svc-item:hover .svc-item__title,
+  .svc-item.is-open .svc-item__title { color: var(--dh-brand); }
 
   .svc-item__summary {
     grid-column: 2;
@@ -49,32 +82,44 @@ const SERVICE_PAGE_CSS = `
     font-size: 14.5px;
     font-weight: 600;
     color: var(--dh-brand);
-    text-decoration: underline;
-    text-decoration-color: rgba(11, 64, 119, 0.3);
-    text-underline-offset: 5px;
     cursor: pointer;
   }
 
-  .svc-toggle:hover { text-decoration-color: currentColor; }
-  .svc-toggle svg { transition: transform 0.3s var(--dh-ease); }
+  .svc-toggle__icon {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid rgba(11, 64, 119, 0.3);
+    border-radius: 50%;
+    transition: background-color 0.3s, border-color 0.3s, color 0.3s;
+  }
+
+  .svc-toggle:hover .svc-toggle__icon,
+  .svc-toggle.open .svc-toggle__icon { background: var(--dh-brand); border-color: var(--dh-brand); color: #fff; }
+  .svc-toggle svg { transition: transform 0.45s var(--dh-ease-out); }
   .svc-toggle.open svg { transform: rotate(180deg); }
 
   .svc-details {
     display: grid;
     grid-template-rows: 0fr;
-    transition: grid-template-rows 0.35s var(--dh-ease);
+    transition: grid-template-rows 0.5s var(--dh-ease-out);
   }
 
   .svc-details.open { grid-template-rows: 1fr; }
   .svc-details__inner { overflow: hidden; }
 
+  .svc-details__list { opacity: 0; transform: translateY(-6px); transition: opacity 0.3s, transform 0.5s var(--dh-ease-out); }
+  .svc-details.open .svc-details__list { opacity: 1; transform: none; transition-delay: 0.1s; }
+
   .svc-details__list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 20px 32px;
-    margin: 0 0 28px 56px;
-    padding: 22px 24px;
-    border-radius: var(--dh-radius);
+    margin: 0 0 32px 68px;
+    padding: 26px 28px;
+    border-left: 2px solid var(--dh-accent-soft);
+    border-radius: 0 var(--dh-radius) var(--dh-radius) 0;
     background: var(--dh-paper);
   }
 
@@ -156,7 +201,7 @@ function ServiceItem({ index, title, summary, what, who, expect }) {
   const id = `svc-details-${index}`;
 
   return (
-    <li className="svc-item" data-reveal style={{ "--dh-reveal-delay": `${(index % 3) * 60}ms` }}>
+    <li className={`svc-item${open ? " is-open" : ""}`} data-reveal style={{ "--dh-reveal-delay": `${(index % 3) * 60}ms` }}>
       <div className="svc-item__row">
         <span className="dh-index" aria-hidden="true">
           {String(index + 1).padStart(2, "0")}
@@ -171,7 +216,9 @@ function ServiceItem({ index, title, summary, what, who, expect }) {
           aria-controls={id}
         >
           {open ? "Show less" : "Learn More"}
-          <ChevronDown size={16} />
+          <span className="svc-toggle__icon" aria-hidden="true">
+            <ChevronDown size={15} />
+          </span>
         </button>
       </div>
 

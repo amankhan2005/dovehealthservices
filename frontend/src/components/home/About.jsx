@@ -5,42 +5,41 @@ import aboutImg from "../../assets/about.jpg";
 const ABOUT_CSS = `
   .home-about__grid { align-items: center; }
 
-  .home-about__figure { max-width: 440px; }
-  .home-about__figure img { --dh-ratio: 4 / 5; --dh-focus: 50% 30%; }
-  @media (max-width: 959px) { .home-about__figure img { --dh-ratio: 4 / 3.6; } }
-
-  .home-about__body { margin-top: 26px; }
+  .home-about__body { margin-top: 26px; max-width: 56ch; }
 
   .home-about__credentials {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin: 36px 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 34px 0 0;
     padding: 0;
     list-style: none;
-    border-top: 1px solid var(--dh-line);
-    border-bottom: 1px solid var(--dh-line);
   }
 
   .home-about__credentials li {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 10px;
-    padding: 18px 12px 18px 0;
-    font-size: 15px;
+    gap: 8px;
+    padding: 9px 14px 9px 12px;
+    border: 1px solid var(--dh-line-strong);
+    border-radius: var(--dh-radius-pill);
+    font-size: 14px;
     font-weight: 600;
     color: var(--dh-ink);
+    transition: border-color 0.25s, background-color 0.25s;
   }
 
-  .home-about__credentials li + li { padding-left: 18px; border-left: 1px solid var(--dh-line); }
+  .home-about__credentials li:hover { border-color: var(--dh-brand); background: var(--dh-sky-50); }
   .home-about__credentials svg { color: var(--dh-brand); flex-shrink: 0; }
 
   .home-about__foot {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px 28px;
-    margin-top: 30px;
+    gap: 16px 32px;
+    margin-top: 36px;
+    padding-top: 28px;
+    border-top: 1px solid var(--dh-line);
   }
 
   .home-about__trust {
@@ -53,9 +52,26 @@ const ABOUT_CSS = `
 
   .home-about__trust svg { color: var(--dh-dove); flex-shrink: 0; }
 
-  @media (max-width: 520px) {
-    .home-about__credentials { grid-template-columns: minmax(0, 1fr); }
-    .home-about__credentials li + li { padding-left: 0; border-left: 0; border-top: 1px solid var(--dh-line); }
+  /* Portrait set over an offset paper panel: one quiet layer of depth. */
+  .home-about__visual { position: relative; padding-left: clamp(28px, 4vw, 56px); }
+
+  .home-about__visual::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 22%;
+    width: 62%;
+    bottom: 44px;
+    background: var(--dh-paper);
+    border-radius: var(--dh-radius-sm);
+  }
+
+  .home-about__figure { position: relative; max-width: 440px; margin-left: auto; padding-bottom: 4px; }
+  .home-about__figure .dh-frame { --dh-ratio: 4 / 5; --dh-focus: 50% 30%; }
+
+  @media (max-width: 959px) {
+    .home-about__figure { max-width: none; }
+    .home-about__figure .dh-frame { --dh-ratio: 4 / 3.6; }
   }
 `;
 
@@ -71,19 +87,8 @@ export default function About() {
       <style>{ABOUT_CSS}</style>
 
       <div className="dh-container dh-grid home-about__grid">
-        {/* IMAGE */}
-        <figure className="dh-figure dh-col-5 home-about__figure" data-reveal>
-          <img
-            src={aboutImg}
-            alt="Professional mental health consultation at Dove Health"
-            loading="lazy"
-            decoding="async"
-          />
-          <figcaption>Person-centered care</figcaption>
-        </figure>
-
         {/* CONTENT */}
-        <div className="dh-col-6 dh-col-start-7" data-reveal style={{ "--dh-reveal-delay": "100ms" }}>
+        <div className="dh-col-6" data-reveal>
           <span className="dh-kicker">About Dove Health</span>
           <h2 className="dh-h2">
             Dedicated to mental wellness, <em>recovery</em> & lifelong support
@@ -116,6 +121,23 @@ export default function About() {
               Licensed Maryland behavioral health provider
             </span>
           </div>
+        </div>
+
+        {/* IMAGE */}
+        <div className="dh-col-5 dh-col-start-8 home-about__visual">
+          <figure className="dh-figure home-about__figure">
+            <div className="dh-frame" data-reveal="image" style={{ "--dh-reveal-delay": "120ms" }}>
+              <img
+                src={aboutImg}
+                alt="Professional mental health consultation at Dove Health"
+                width={551}
+                height={680}
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+            <figcaption>Person-centered care</figcaption>
+          </figure>
         </div>
       </div>
     </section>

@@ -47,6 +47,8 @@ export default function App() {
       <Header />
 
       <main className="min-h-screen dh-main">
+        {/* Keyed by path so each new page plays a short settle-in (CSS, off for reduced motion). */}
+        <div key={pathname} className="dh-route">
         <Routes>
 
           {/* Main */}
@@ -72,6 +74,7 @@ export default function App() {
           <Route path="/services/personal-counselling" element={<PersonalCounselling />} />
 
         </Routes>
+        </div>
       </main>
 <EmergencyNotice />
 
