@@ -5,7 +5,7 @@ Lives inside the main website's Vite project, as its own page:
 - `frontend/portal.html` → `src/portal/main.jsx` (this folder). Its own router, styles
   (`styles.css`, Tailwind scoped to this folder) and API client — the main website's code and CSS
   are never loaded on portal pages, and vice versa.
-- Routes: `/survey` (choose a survey), `/survey/employee`, `/survey/client` (personal invitation
+- Routes: `/survey` (client feedback), `/survey/client` (personal invitation
   links add `?invite=…`), `/survey/privacy`, `/admin/*` (Super Admin dashboard, sign-in required,
   loaded as a separate chunk).
 - Netlify (`frontend/netlify.toml`) and the Vite dev/preview server serve `portal.html` for

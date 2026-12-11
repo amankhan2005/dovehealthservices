@@ -49,13 +49,13 @@ function adminRoutes() {
 }
 
 async function submit(type, { name = "Pat Lee", email = "pat@example.com", rating = 4, comment = "" } = {}) {
-  const { questions } = (await t.api("GET", `/api/survey/public/surveys/${type}`)).data;
+  const { questions } = (await t.getSurvey(type)).data;
   const answers = {};
   for (const q of questions) {
     if (q.type === "rating") answers[q.id] = rating;
     if (q.type === "single_choice") answers[q.id] = q.options[0].value;
   }
-  const res = await t.api("POST", `/api/survey/public/surveys/${type}/responses`, { body: { name, email, consent: true, answers, comment } });
+  const res = await t.submitSurvey(type, { name, email, consent: true, answers, comment });
   assert.equal(res.status, 201, JSON.stringify(res.data));
   return res.data.id;
 }

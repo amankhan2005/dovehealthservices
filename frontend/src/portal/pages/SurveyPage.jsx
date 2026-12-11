@@ -7,19 +7,10 @@ import NotFound from "./NotFound";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-// Visual tone per survey: employee = Dove navy, client = warm terracotta. Both meet WCAG AA
-// for white text on the selected states.
+// Visual tone of the public client feedback survey (warm terracotta; meets WCAG AA for
+// white text on the selected states). The employee survey is not public: it lives in the
+// employee portal (employee.dovehealthservices.com).
 const TONES = {
-  employee: {
-    grad: "from-[#0b4077] to-[#1f5f9e]",
-    soft: "bg-[#eef3f8]",
-    text: "text-[#0b4077]",
-    border: "border-[#0b4077]",
-    hover: "hover:border-[#1f5f9e]",
-    hero: "from-[#e8f0f9] via-[#f5f8fc] to-white",
-    blobA: "bg-[#9ec2e6]/50",
-    blobB: "bg-[#c7d7f5]/60",
-  },
   client: {
     grad: "from-[#8a3f1c] to-[#b4592c]",
     soft: "bg-[#fbf1ea]",
@@ -271,13 +262,14 @@ function isAnswered(q, v) {
   return true;
 }
 
-// fixedType: set by routes that always show one survey (/feedback → client).
+// The public CLIENT feedback survey: /survey (fixedType="client") and /survey/client
+// (links sent before /survey showed the survey directly). Any other type is "not found".
 export default function SurveyPage({ fixedType }) {
   const routeParams = useParams();
   const type = fixedType || routeParams.type;
   const [params] = useSearchParams();
   const inviteToken = params.get("invite") || "";
-  const valid = type === "employee" || type === "client";
+  const valid = type === "client";
 
   const [load, setLoad] = useState({ loading: true, error: null, survey: null, questions: [] });
   const [invite, setInvite] = useState(null);
@@ -385,7 +377,7 @@ export default function SurveyPage({ fixedType }) {
   }
 
   // ---------------- states
-  const tone = TONES[type] || TONES.employee;
+  const tone = TONES.client;
 
   if (load.loading) {
     return (
@@ -403,7 +395,7 @@ export default function SurveyPage({ fixedType }) {
     return (
       <CenterCard icon={<span className={`mx-auto mb-6 grid size-16 place-items-center rounded-2xl ${tone.soft} ${tone.text}`}><Clock className="size-8" aria-hidden="true" /></span>}>
         <div role="status">
-          <span className="eyebrow">{type === "employee" ? "Employee survey" : "Share your feedback"}</span>
+          <span className="eyebrow">Share your feedback</span>
           <h1 className="h-display text-[2rem] sm:text-[2.4rem]">This survey isn't open right now.</h1>
           <p className="mt-4 text-[16.5px] leading-relaxed text-ink-2">Please check back later. Thank you for wanting to share your feedback with Dove Health.</p>
           <p className="mt-8 text-[14px] text-muted">
@@ -497,7 +489,7 @@ export default function SurveyPage({ fixedType }) {
         <div className="relative mx-auto max-w-3xl px-5 pb-14 pt-12 sm:px-8 sm:pt-16">
           {/* Clients never see internal labels such as "Client survey". */}
           <span className={`anim-fade-up mb-4 inline-flex items-center gap-1.5 rounded-full bg-white/80 px-3 py-1 text-[12px] font-semibold uppercase tracking-[0.12em] shadow-sm ring-1 ring-black/5 ${tone.text}`}>
-            {type === "employee" ? "Employee survey" : "Share your feedback"}
+            Share your feedback
           </span>
           <h1 className="h-display anim-fade-up text-[2.3rem] sm:text-[3.1rem]" style={{ "--delay": "80ms" }}>{survey.title}</h1>
           {survey.intro && <p className="anim-fade-up mt-5 max-w-[60ch] text-[16.5px] leading-relaxed text-ink-2" style={{ "--delay": "160ms" }}>{survey.intro}</p>}

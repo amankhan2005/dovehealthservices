@@ -1,20 +1,39 @@
- import React from "react";
+ import React, { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import "./index.css";
 
 import { SettingsProvider } from "./context/SettingsContext";  // ⭐ IMPORTANT
+import { isEmployeeHost } from "./employee/site";
 
-ReactDOM.createRoot(document.getElementById("root")).render(
-  <React.StrictMode>
+// employee.dovehealthservices.com serves the employee portal (its own bundle chunk);
+// every other host serves the main website, unchanged.
+const EmployeeApp = lazy(() => import("./employee/EmployeeApp"));
 
-    {/* ⭐⭐ PROVIDER MUST WRAP EVERYTHING ⭐⭐ */}
-    <SettingsProvider>
+const root = ReactDOM.createRoot(document.getElementById("root"));
+
+if (isEmployeeHost()) {
+  root.render(
+    <React.StrictMode>
       <BrowserRouter>
-        <App />
+        <Suspense fallback={null}>
+          <EmployeeApp />
+        </Suspense>
       </BrowserRouter>
-    </SettingsProvider>
+    </React.StrictMode>
+  );
+} else {
+  root.render(
+    <React.StrictMode>
 
-  </React.StrictMode>
-);
+      {/* ⭐⭐ PROVIDER MUST WRAP EVERYTHING ⭐⭐ */}
+      <SettingsProvider>
+        <BrowserRouter>
+          <App />
+        </BrowserRouter>
+      </SettingsProvider>
+
+    </React.StrictMode>
+  );
+}

@@ -34,7 +34,7 @@ export const NAV = [
     group: "Manage",
     items: [
       { to: "/admin/surveys", label: "Surveys", icon: SlidersHorizontal, perm: "analytics:read", tile: "bg-linear-to-br from-pink-500 to-rose-500", bar: "bg-pink-400" },
-      { to: "/admin/employee-portal", label: "Employee area", icon: IdCard, perm: "employee_portal:read", tile: "bg-linear-to-br from-sky-600 to-indigo-600", bar: "bg-sky-500" },
+      { to: "/admin/employee-portal", label: "Employee portal", icon: IdCard, perm: "employee_portal:read", tile: "bg-linear-to-br from-sky-600 to-indigo-600", bar: "bg-sky-500" },
       { to: "/admin/questions", label: "Questions", icon: ClipboardList, perm: "responses:read", tile: "bg-linear-to-br from-amber-400 to-orange-500", bar: "bg-amber-400" },
       { to: "/admin/recipients", label: "Recipients", icon: Users, perm: "recipients:read", tile: "bg-linear-to-br from-teal-500 to-cyan-500", bar: "bg-teal-400" },
       { to: "/admin/campaigns", label: "Email campaigns", icon: Mail, perm: "campaigns:read", tile: "bg-linear-to-br from-blue-500 to-indigo-500", bar: "bg-blue-400" },

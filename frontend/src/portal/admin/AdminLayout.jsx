@@ -19,7 +19,7 @@ function Avatar({ name, className = "size-9 text-[13.5px]" }) {
 }
 
 function Sidebar({ onNavigate, onSecurity }) {
-  const { user, can, logout } = useAuth();
+  const { user, can, logout, signingOut, signOutError } = useAuth();
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[#0b1020] text-slate-300">
       {/* Soft colour wash behind the navigation. */}
@@ -83,9 +83,14 @@ function Sidebar({ onNavigate, onSecurity }) {
           </span>
           <ShieldCheck className={`size-4.5 ${user?.twoFactorEnabled ? "text-emerald-400" : "text-slate-500"}`} aria-label={user?.twoFactorEnabled ? "Two-factor sign-in on" : "Two-factor sign-in off"} />
         </button>
-        <button type="button" onClick={logout} className="mt-1 flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 text-[14px] font-medium text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white">
-          <span className="tile size-8 bg-white/[0.06]"><LogOut className="size-4" aria-hidden="true" /></span> Sign out
+        <button type="button" onClick={() => logout()} disabled={signingOut} aria-busy={signingOut} className="mt-1 flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 text-[14px] font-medium text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-70">
+          <span className="tile size-8 bg-white/[0.06]">{signingOut ? <Spinner className="size-4" /> : <LogOut className="size-4" aria-hidden="true" />}</span> {signingOut ? "Signing out…" : "Sign out"}
         </button>
+        {signOutError && (
+          <p role="alert" className="mt-2 rounded-lg bg-rose-500/15 px-3 py-2 text-[12.5px] leading-snug text-rose-200">
+            {signOutError}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -129,12 +134,13 @@ function TopBar({ onMenu, onSecurity, system }) {
 }
 
 function TwoFactorGate() {
-  const { logout } = useAuth();
+  const { logout, signingOut, signOutError } = useAuth();
   return (
     <div className="admin-enter mx-auto max-w-2xl">
       <PageHeader eyebrow="Security" title="Set up two-factor sign-in" description="Two-factor sign-in is required for the Super Admin on this server. Set it up to continue to the dashboard." />
       <TwoFactorPanel />
-      <button type="button" onClick={logout} className="mt-4 text-[13.5px] font-semibold text-brand">Sign out</button>
+      <button type="button" onClick={() => logout()} disabled={signingOut} className="mt-4 text-[13.5px] font-semibold text-brand disabled:opacity-60">{signingOut ? "Signing out…" : "Sign out"}</button>
+      {signOutError && <p role="alert" className="mt-2 text-[13px] text-crisis">{signOutError}</p>}
     </div>
   );
 }

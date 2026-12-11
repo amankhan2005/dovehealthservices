@@ -20,6 +20,7 @@ import {
 } from "../../services/campaigns.js";
 import { defaultSubject, invitationEmail } from "../../services/emailTemplates.js";
 import { config } from "../../config.js";
+import { surveyLink } from "../../services/campaigns.js";
 
 const router = express.Router();
 const objectId = z.string().regex(/^[a-f0-9]{24}$/, "Invalid id.");
@@ -161,7 +162,13 @@ router.post(
     const email = invitationEmail({
       surveyType: data.surveyType,
       name: req.admin.name,
-      link: `${config.publicUrl}/${data.surveyType}?invite=PREVIEW`,
+      link: (() => {
+        try {
+          return surveyLink(data.surveyType, "PREVIEW");
+        } catch {
+          return "(employee portal not configured)";
+        }
+      })(),
       subject: data.subject,
       message: data.message,
       expiresAt: new Date(Date.now() + config.invitationTtlDays * 86_400_000),

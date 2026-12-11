@@ -1,4 +1,4 @@
-// Super Admin: the employee area (Dashboard → Employee portal; staff use the website's /employee page).
+// Super Admin: the employee portal (Dashboard → Employee portal; staff use employee.dovehealthservices.com).
 //
 // Forms (switch on/off, wording, schedule, submission rule), verified employees,
 // their submissions and when each is next eligible. Lists show masked addresses;
@@ -15,7 +15,7 @@ import { decrypt } from "../../lib/crypto.js";
 import { redirectUri } from "../../lib/googleOidc.js";
 import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
-import { clock, formStatus } from "../../services/employeeForms.js";
+import { clock, formStatus, withSurveyState } from "../../services/employeeForms.js";
 
 const router = express.Router();
 const PAGE = 25;
@@ -45,7 +45,7 @@ router.get(
       config: {
         enabled: problems.length === 0,
         problems,
-        portalUrl: config.employee.portalUrl ? `${employeePortalOrigin()}/employee` : "",
+        portalUrl: config.employee.portalUrl ? `${employeePortalOrigin()}/` : "",
         redirectUri: config.employee.portalUrl ? redirectUri() : "",
         allowedDomains: config.employee.allowedDomains,
         requireWorkspace: config.employee.requireWorkspace,
@@ -65,7 +65,7 @@ router.get(
   read,
   ah(async (req, res) => {
     const since = new Date(Date.now() - 15 * 86_400_000);
-    const forms = await EmployeeForm.find({}).sort({ order: 1, name: 1 }).lean();
+    const forms = await withSurveyState(await EmployeeForm.find({}).sort({ order: 1, name: 1 }).lean());
     const stats = await EmployeeSubmission.aggregate([
       { $lookup: { from: "survey_responses", localField: "response", foreignField: "_id", as: "r" } },
       { $unwind: { path: "$r", preserveNullAndEmptyArrays: true } },
@@ -93,6 +93,8 @@ router.get(
           kind: f.kind,
           questionSet: f.questionSet,
           active: f.active,
+          // The survey's own switch (Surveys page); the form is open only when both are on.
+          surveyActive: f.surveyActive,
           recurrence: f.recurrence,
           cooldownDays: f.cooldownDays,
           opensAt: f.opensAt,
@@ -160,7 +162,8 @@ const listSchema = z.object({
 });
 
 async function eligibilityFor(employeeIds) {
-  const [forms, states] = await Promise.all([EmployeeForm.find({}).lean(), EmployeeFormState.find({ employee: { $in: employeeIds } }).lean()]);
+  const [rawForms, states] = await Promise.all([EmployeeForm.find({}).lean(), EmployeeFormState.find({ employee: { $in: employeeIds } }).lean()]);
+  const forms = await withSurveyState(rawForms);
   const now = clock.now();
   const out = new Map();
   for (const s of states) {
@@ -295,7 +298,7 @@ router.get(
   ah(async (req, res) => {
     const sub = await EmployeeSubmission.findById(objectId(req.params.id)).lean();
     if (!sub) throw notFound("Submission not found.");
-    const [employee, response] = await Promise.all([EmployeeAccount.findById(sub.employee).lean(), Response.findById(sub.response).lean()]);
+    const [employee, response] = await Promise.all([EmployeeAccount.findById(sub.employee).select("+emailEnc").lean(), Response.findById(sub.response).lean()]);
     await audit(req, "employee_submission.viewed", { targetType: "employee_submission", targetId: sub._id, details: { form: sub.formKey } });
     res.set("Cache-Control", "no-store");
     res.json({
@@ -305,7 +308,9 @@ router.get(
         formKey: sub.formKey,
         formName: sub.formName,
         submittedAt: sub.submittedAt,
-        employee: employee ? { id: String(employee._id), name: employee.name, email: employee.emailMasked, active: employee.active } : null,
+        // The verified company email, in full: opening a submission is recorded in the
+        // audit log (above). Lists elsewhere keep showing the masked address.
+        employee: employee ? { id: String(employee._id), name: employee.name, email: decrypt(employee.emailEnc), emailMasked: employee.emailMasked, active: employee.active } : null,
         response: response
           ? {
               id: String(response._id),

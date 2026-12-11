@@ -7,6 +7,7 @@ const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
 
 const ANON = { status: "anon", user: null, permissions: [], policy: {}, notice: null };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const policyFrom = (d) => ({
   twoFactorRequired: !!d.twoFactorPolicy,
   twoFactorSetupRequired: !!d.twoFactorSetupRequired,
@@ -83,6 +84,13 @@ export function AuthProvider({ children }) {
       .get("/auth/me", { quiet: true })
       .then(apply)
       .catch(() => clear());
+    // A page restored from the browser's back/forward cache shows its old state: ask the
+    // server again, so a signed-out session never reappears through the Back button.
+    const onPageShow = (e) => {
+      if (e.persisted) api.get("/auth/me", { quiet: true }).then(apply).catch(() => clear());
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
   }, [apply, clear]);
 
   const finishReauth = useCallback(
@@ -110,13 +118,41 @@ export function AuthProvider({ children }) {
     [apply]
   );
 
+  // Sign-out ends the session ON THE SERVER before the dashboard is closed. Previously any
+  // failure was ignored and only this page's state was cleared, so when the request
+  // failed (e.g. 502/504 while the API was waking up behind the proxy) the session and
+  // cookie survived and the next page load signed the admin straight back in.
+  const [signOut, setSignOut] = useState({ busy: false, error: null });
   const logout = useCallback(async () => {
-    try {
-      await api.post("/auth/logout");
-    } catch {
-      /* session may already be gone */
+    setSignOut({ busy: true, error: null });
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await api.post("/auth/logout", {}, { quiet: true });
+        break; // the server ended the session and cleared the cookie
+      } catch (err) {
+        if (err.status === 401) break; // no session on the server: already signed out
+        if (err.status === 403 && err.data?.code === "CSRF_REJECTED" && attempt === 0) {
+          // The page lost its CSRF token: fetch the session's token and try once more.
+          try {
+            const d = await api.get("/auth/me", { quiet: true });
+            csrf.set(d.csrfToken);
+            continue;
+          } catch (meErr) {
+            if (meErr.status === 401) break;
+          }
+        }
+        const transient = err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504;
+        if (transient && attempt < 3) {
+          await sleep(1500 * (attempt + 1)); // the API may be waking up
+          continue;
+        }
+        setSignOut({ busy: false, error: "We couldn't sign you out because the server didn't respond. You're still signed in — please try again." });
+        return false;
+      }
     }
+    setSignOut({ busy: false, error: null });
     clear("You have signed out.");
+    return true;
   }, [clear]);
 
   const value = useMemo(
@@ -125,10 +161,13 @@ export function AuthProvider({ children }) {
       login,
       verifyTwoFactor,
       logout,
+      signingOut: signOut.busy,
+      signOutError: signOut.error,
+      dismissSignOutError: () => setSignOut((x) => ({ ...x, error: null })),
       can: (p) => state.permissions.includes(p),
       setUser: (user) => setState((s) => ({ ...s, user, policy: { ...s.policy, twoFactorSetupRequired: s.policy.twoFactorRequired && !user.twoFactorEnabled } })),
     }),
-    [state, login, verifyTwoFactor, logout]
+    [state, login, verifyTwoFactor, logout, signOut]
   );
   return (
     <AuthContext.Provider value={value}>

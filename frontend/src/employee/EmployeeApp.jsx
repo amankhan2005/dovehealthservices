@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AlertCircle, BadgeCheck, ExternalLink, FileText, LogOut, ScanLine, ShieldCheck } from "lucide-react";
 import PageHero from "../components/ui/PageHero";
 import EmployeeQRCode from "../components/employee/EmployeeQRCode";
 import EmployeeSignIn from "../components/employee/EmployeeSignIn";
 import EmployeeSurveys from "../components/employee/EmployeeSurveys";
 import EmployeeSurvey from "../components/employee/EmployeeSurvey";
+import EmergencyNotice from "../components/layout/EmergencyNotice";
+import RouteScrollTop from "../components/RouteScrollTop";
 import { employeeApi, setCsrfToken } from "../components/employee/employeeApi";
 import useReveal from "../hooks/useReveal";
+import logo from "../assets/brand/dove-health-logo.svg";
+import { MAIN_SITE_URL } from "./site";
 
 const EMPLOYEE_CSS = `
   .emp-forms-head { margin-bottom: 40px; }
@@ -100,9 +104,28 @@ const EMPLOYEE_CSS = `
   .emp-status { min-height: calc(100vh - var(--dh-header-h)); display: grid; place-items: center; padding: 48px var(--dh-gutter); background: var(--dh-paper); text-align: center; }
   .emp-status p { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 15px; color: var(--dh-ink-2); }
   .emp-status button { margin-left: 6px; border: 0; background: none; font: inherit; font-weight: 600; color: var(--dh-brand); text-decoration: underline; cursor: pointer; }
+
+  /* Employee portal layout (employee.dovehealthservices.com) */
+  .ep-header { position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--dh-line); background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(12px); }
+  .ep-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 76px; }
+  .ep-brand { display: flex; align-items: center; gap: 14px; color: inherit; text-decoration: none; }
+  .ep-brand img { display: block; height: 52px; width: auto; }
+  .ep-pill { padding: 5px 11px; border: 1px solid var(--dh-line); border-radius: 999px; background: var(--dh-paper); font-size: 11.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dh-dove); }
+  .ep-user { display: flex; align-items: center; gap: 14px; }
+  .ep-user-name { text-align: right; font-size: 14px; line-height: 1.3; color: var(--dh-ink); }
+  .ep-user-name small { display: block; font-size: 12.5px; color: var(--dh-muted); overflow-wrap: anywhere; }
+  .ep-main { min-height: calc(100vh - 160px); }
+  .ep-footer { border-top: 1px solid var(--dh-line); background: #fff; }
+  .ep-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-block: 22px; font-size: 13px; color: var(--dh-muted); }
+  .ep-footer strong { color: var(--dh-ink); }
+  .ep-signout-error { margin: 0; padding: 10px 14px; border-radius: var(--dh-radius); background: var(--dh-crisis-50); font-size: 13.5px; color: #9b1c14; }
+  @media (max-width: 640px) {
+    .ep-pill, .ep-user-name { display: none; }
+    .ep-brand img { height: 44px; }
+  }
 `;
 
-function EmployeeContent({ forms, employee, onSignOut, signingOut, onSessionEnded }) {
+function EmployeeHome({ forms, employee, onSessionEnded }) {
   return (
     <div className="employee-page">
       <style>{EMPLOYEE_CSS}</style>
@@ -113,7 +136,7 @@ function EmployeeContent({ forms, employee, onSignOut, signingOut, onSessionEnde
         its code to fill it out on a phone or tablet.
       </PageHero>
 
-      {/* SIGNED-IN ACCOUNT (Google) */}
+      {/* SIGNED-IN ACCOUNT (verified Google identity) */}
       <div className="emp-account">
         <div className="dh-container emp-account-inner">
           <p className="emp-account-who">
@@ -122,10 +145,6 @@ function EmployeeContent({ forms, employee, onSignOut, signingOut, onSessionEnde
               Signed in as <strong>{employee.name}</strong> · <span>{employee.email}</span>
             </span>
           </p>
-          <button type="button" className="emp-signout" onClick={onSignOut} disabled={signingOut}>
-            <LogOut size={16} aria-hidden="true" />
-            {signingOut ? "Signing out…" : "Sign out"}
-          </button>
         </div>
       </div>
 
@@ -182,35 +201,65 @@ function EmployeeContent({ forms, employee, onSignOut, signingOut, onSessionEnde
         </div>
       </section>
 
-      {/* SURVEYS (open right here, at /employee/surveys/:key) */}
+      {/* EMPLOYEE SURVEYS (below the seven forms; a survey opens at /survey on this site) */}
       <EmployeeSurveys onSessionEnded={onSessionEnded} />
     </div>
   );
 }
 
-// Former password-era cache of the forms list in sessionStorage: no longer used.
+// Former password-era cache of the forms list in sessionStorage: cleared, never used.
 const LEGACY_SESSION_KEY = "dove_employee_access";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Last confirmed signed-in employee (memory only), so moving between /employee and a
-// survey doesn't flash a loading screen. The server re-checks the session every time.
-let lastEmployee = null;
+// The survey at /survey (the portal's default form) or /survey/:key.
+function SurveyRoute({ onSessionEnded }) {
+  const { key } = useParams();
+  const [formKey, setFormKey] = useState(key || null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    if (key) return setFormKey(key);
+    employeeApi("/forms")
+      .then((d) => setFormKey(d.defaultForm || "employee-feedback"))
+      .catch((err) => (err.status === 401 || err.status === 403 ? onSessionEnded(err.data?.code) : setError(err)));
+  }, [key, onSessionEnded]);
+  if (error) {
+    return (
+      <div className="emp-status">
+        <p role="alert">
+          <AlertCircle size={18} aria-hidden="true" />
+          {error.message}
+        </p>
+      </div>
+    );
+  }
+  if (!formKey) {
+    return (
+      <div className="emp-status">
+        <p role="status">Loading the survey…</p>
+      </div>
+    );
+  }
+  return <EmployeeSurvey formKey={formKey} onSessionEnded={onSessionEnded} />;
+}
 
 /**
- * Employee page. Staff sign in with Google (company Workspace accounts only, checked
- * on the server); the session is an HttpOnly cookie on this domain. Signed in, the
- * page shows the existing forms with QR codes and the employee's surveys, which open
- * inside this page at /employee/surveys/:key.
+ * The employee portal (employee.dovehealthservices.com). Staff sign in with Google
+ * (company Workspace accounts only, checked on the server). The session is an HttpOnly,
+ * persistent cookie on this subdomain, so employees stay signed in after closing the
+ * browser until it expires or they sign out; this code never sees it and stores no
+ * token or identity in localStorage/sessionStorage. Every page asks the server.
+ *   /          sign-in, or the dashboard: identity, the seven staff forms with QR codes, Employee Surveys
+ *   /survey    the employee survey (also /survey/<form> for other forms)
  */
-export default function Employee() {
-  const { key } = useParams();
+export default function EmployeeApp() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const [state, setState] = useState(() => (lastEmployee ? { status: "signed-in", employee: lastEmployee } : { status: "loading" }));
+  const { pathname } = useLocation();
+  const [state, setState] = useState({ status: "loading" });
   const [forms, setForms] = useState(null);
-  const [signingOut, setSigningOut] = useState(false);
+  const [signOut, setSignOut] = useState({ busy: false, error: null });
 
   const load = useCallback(async () => {
-    if (!lastEmployee) setState({ status: "loading" });
     try {
       sessionStorage.removeItem(LEGACY_SESSION_KEY);
     } catch {
@@ -218,18 +267,14 @@ export default function Employee() {
     }
     try {
       const cfg = await employeeApi("/config");
-      if (!cfg.enabled) {
-        lastEmployee = null;
-        return setState({ status: "signed-out", enabled: false });
-      }
+      if (!cfg.enabled) return setState({ status: "signed-out", enabled: false });
       try {
         const me = await employeeApi("/me");
         setCsrfToken(me.csrfToken);
-        lastEmployee = me.employee;
         setState({ status: "signed-in", employee: me.employee });
       } catch (err) {
         if (err.status === 401 || err.status === 403) {
-          lastEmployee = null;
+          setCsrfToken(null);
           setState({ status: "signed-out", enabled: true, notice: err.data?.code === "EMPLOYEE_DISABLED" ? "disabled" : null });
         } else throw err;
       }
@@ -240,65 +285,96 @@ export default function Employee() {
 
   useEffect(() => {
     load();
+    // Restored from the back/forward cache (e.g. Back after signing out): ask the server
+    // again instead of showing the old signed-in page.
+    const onPageShow = (e) => {
+      if (e.persisted) {
+        setForms(null);
+        setState({ status: "loading" });
+        load();
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
   }, [load]);
+
+  useEffect(() => {
+    // Not for search engines.
+    let meta = document.querySelector('meta[name="robots"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "robots";
+      document.head.appendChild(meta);
+    }
+    meta.content = "noindex, nofollow";
+  }, []);
 
   // The session ended on the server (expired, signed out elsewhere, access removed).
   const sessionEnded = useCallback(
     (code) => {
-      lastEmployee = null;
       setCsrfToken(null);
       setForms(null);
       setState({ status: "signed-out", enabled: true, notice: code === "EMPLOYEE_DISABLED" ? "disabled" : "expired" });
-      navigate("/employee", { replace: true });
+      navigate("/", { replace: true });
     },
     [navigate]
   );
 
   const signedIn = state.status === "signed-in";
   useEffect(() => {
-    if (!signedIn || key || forms) return;
+    if (!signedIn || forms) return;
     employeeApi("/resources")
       .then((d) => setForms(d.forms))
       .catch((err) => {
         if (err.status === 401 || err.status === 403) sessionEnded(err.data?.code);
         else setForms([]);
       });
-  }, [signedIn, key, forms, sessionEnded]);
+  }, [signedIn, forms, sessionEnded]);
 
   useEffect(() => {
-    if (signedIn && !key) document.title = "Employee resources · Dove Health";
-  }, [signedIn, key]);
+    if (signedIn && pathname === "/") document.title = "Employee portal · Dove Health";
+    if (state.status === "signed-out") document.title = "Employee portal · Sign in · Dove Health";
+  }, [signedIn, pathname, state.status]);
 
   // Content arrives after sign-in is confirmed: let the page's reveal animation see it.
-  useReveal(`${state.status}-${key || ""}-${forms ? forms.length : "none"}`);
+  useReveal(`${state.status}-${pathname}-${forms ? forms.length : "none"}`);
 
-  async function signOut() {
-    setSigningOut(true);
-    try {
-      await employeeApi("/auth/logout", { method: "POST", body: {} });
-    } catch {
-      // The session is ended locally either way.
+  // Sign-out ends the session on the server first; the page is only cleared once the
+  // server confirms (or reports there was no session). Retries while the API wakes up.
+  async function handleSignOut() {
+    setSignOut({ busy: true, error: null });
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await employeeApi("/auth/logout", { method: "POST", body: {} });
+        break;
+      } catch (err) {
+        if (err.status === 401) break;
+        const transient = err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504;
+        if (transient && attempt < 3) {
+          await sleep(1500 * (attempt + 1));
+          continue;
+        }
+        setSignOut({ busy: false, error: "We couldn't sign you out because the server didn't respond. You're still signed in — please try again." });
+        return;
+      }
     }
-    setSigningOut(false);
-    lastEmployee = null;
+    setSignOut({ busy: false, error: null });
     setCsrfToken(null);
     setForms(null);
     setState({ status: "signed-out", enabled: true, notice: "signed_out" });
-    navigate("/employee", { replace: true });
+    navigate("/", { replace: true });
   }
 
+  let body;
   if (state.status === "loading") {
-    return (
+    body = (
       <div className="emp-status">
-        <style>{EMPLOYEE_CSS}</style>
         <p role="status">Checking your sign-in…</p>
       </div>
     );
-  }
-  if (state.status === "error") {
-    return (
+  } else if (state.status === "error") {
+    body = (
       <div className="emp-status">
-        <style>{EMPLOYEE_CSS}</style>
         <p role="alert">
           <AlertCircle size={18} aria-hidden="true" />
           {state.error.message}
@@ -306,10 +382,60 @@ export default function Employee() {
         </p>
       </div>
     );
+  } else if (state.status === "signed-out") {
+    // Any address on this site shows the sign-in page while signed out.
+    body = <EmployeeSignIn error={params.get("error")} notice={state.notice} enabled={state.enabled} />;
+  } else {
+    body = (
+      <Routes>
+        <Route index element={<EmployeeHome forms={forms} employee={state.employee} onSessionEnded={sessionEnded} />} />
+        <Route path="survey" element={<SurveyRoute onSessionEnded={sessionEnded} />} />
+        <Route path="survey/:key" element={<SurveyRoute onSessionEnded={sessionEnded} />} />
+        <Route path="*" element={<EmployeeHome forms={forms} employee={state.employee} onSessionEnded={sessionEnded} />} />
+      </Routes>
+    );
   }
-  if (state.status === "signed-out") {
-    return <EmployeeSignIn error={params.get("error")} notice={state.notice} enabled={state.enabled} />;
-  }
-  if (key) return <EmployeeSurvey formKey={key} onSessionEnded={sessionEnded} />;
-  return <EmployeeContent forms={forms} employee={state.employee} onSignOut={signOut} signingOut={signingOut} onSessionEnded={sessionEnded} />;
+
+  return (
+    <div className="employee-portal">
+      <style>{EMPLOYEE_CSS}</style>
+      <RouteScrollTop />
+      <a href="#main" className="dh-visually-hidden">Skip to content</a>
+      <header className="ep-header">
+        <div className="dh-container ep-header-inner">
+          <Link to="/" className="ep-brand" aria-label="Dove Health employee portal — home">
+            <img src={logo} alt="Dove Health" width={3951} height={1864} />
+            <span className="ep-pill">Employee portal</span>
+          </Link>
+          {signedIn && (
+            <div className="ep-user">
+              <p className="ep-user-name">
+                <strong>{state.employee.name}</strong>
+                <small>{state.employee.email}</small>
+              </p>
+              <button type="button" className="emp-signout" onClick={handleSignOut} disabled={signOut.busy} aria-busy={signOut.busy}>
+                <LogOut size={16} aria-hidden="true" />
+                {signOut.busy ? "Signing out…" : "Sign out"}
+              </button>
+            </div>
+          )}
+        </div>
+        {signOut.error && (
+          <div className="dh-container" style={{ paddingBottom: 12 }}>
+            <p className="ep-signout-error" role="alert">{signOut.error}</p>
+          </div>
+        )}
+      </header>
+      <main id="main" className="ep-main dh-main" style={{ paddingTop: 0 }}>
+        <div key={pathname} className="dh-route">{body}</div>
+      </main>
+      <EmergencyNotice />
+      <footer className="ep-footer">
+        <div className="dh-container ep-footer-inner">
+          <span>© {new Date().getFullYear()} Dove Healthcare Services, LLC · For Dove Health staff only</span>
+          <a href={MAIN_SITE_URL} style={{ color: "inherit" }}>dovehealthservices.com</a>
+        </div>
+      </footer>
+    </div>
+  );
 }

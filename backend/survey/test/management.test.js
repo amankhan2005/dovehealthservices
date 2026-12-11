@@ -15,7 +15,7 @@ let plain; // never confirms: to check what needs the password
 const DAY = 86_400_000;
 
 async function answersFor(type) {
-  const { questions } = (await t.api("GET", `/api/survey/public/surveys/${type}`)).data;
+  const { questions } = (await t.getSurvey(type)).data;
   const answers = {};
   for (const q of questions) {
     if (q.type === "rating") answers[q.id] = 4;
@@ -26,7 +26,7 @@ async function answersFor(type) {
   return answers;
 }
 const respond = async (type, email, extra = {}) =>
-  t.api("POST", `/api/survey/public/surveys/${type}/responses`, { body: { name: "Sam Respondent", email, consent: true, answers: await answersFor(type), ...extra } });
+  t.submitSurvey(type, { name: "Sam Respondent", email, consent: true, answers: await answersFor(type), ...extra });
 const overview = async () => Object.fromEntries((await t.api("GET", "/api/survey/admin/management", { token: admin })).data.surveys.map((s) => [s.type, s]));
 const sendLink = (type, body, token = admin) => t.api("POST", `/api/survey/admin/management/${type}/send-link`, { token, body });
 const setAuto = (type, body, token = admin) => t.api("PUT", `/api/survey/admin/management/${type}/automation`, { token, body });
@@ -56,12 +56,12 @@ after(async () => {
 });
 
 describe("public survey access and on/off", () => {
-  test("both surveys open and accept responses with no invitation, account or email list", async () => {
-    for (const type of ["client", "employee"]) {
-      assert.equal((await t.api("GET", `/api/survey/public/surveys/${type}`)).status, 200);
-      const res = await respond(type, `walk.in.${type}@example.org`);
-      assert.equal(res.status, 201, JSON.stringify(res.data));
-    }
+  test("the client survey is public (no invitation, account or email list); the employee survey is not", async () => {
+    assert.equal((await t.api("GET", "/api/survey/public/surveys/client")).status, 200);
+    const res = await respond("client", "walk.in.client@example.org");
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    assert.equal((await t.api("GET", "/api/survey/public/surveys/employee")).status, 404);
+    assert.equal((await t.api("POST", "/api/survey/public/surveys/employee/responses", { body: { name: "Sam Respondent", email: "walk.in@example.org", consent: true, answers: await answersFor("employee") } })).status, 404);
   });
 
   test("each survey can be switched off independently; a switched-off survey says so and refuses responses", async () => {
@@ -71,7 +71,7 @@ describe("public survey access and on/off", () => {
     assert.equal(page.status, 404);
     assert.equal(page.data.code, "SURVEY_INACTIVE");
     assert.match(page.data.message, /isn't open/);
-    assert.equal((await t.api("GET", "/api/survey/public/surveys/employee")).status, 200, "employee unaffected");
+    assert.equal((await t.api("GET", "/api/survey/public/surveys/employee")).status, 404, "the employee survey is never public");
     const s = await overview();
     assert.equal(s.client.active, false);
     assert.equal(s.employee.active, true);
@@ -106,7 +106,7 @@ describe("Send survey link (optional, one address)", () => {
     assert.equal(delivery.email, "pat***@example.org");
     const [mail] = outboxSince(start);
     assert.equal(mail.to, "pat.link@example.org");
-    assert.ok(mail.text.includes("https://site.test/survey/client\n") || mail.text.includes("https://site.test/survey/client "), mail.text);
+    assert.ok(/https:\/\/site\.test\/survey(\s|$)/.test(mail.text), mail.text);
     assert.ok(!mail.text.includes("?invite="), "public link, not an invitation");
     assert.match(mail.text, /unsubscribe\?t=/);
     assert.ok(!JSON.stringify(res.data).includes("pat.link@example.org"), "no full address in the response");
@@ -340,7 +340,7 @@ describe("dashboard data and access control", () => {
   test("overview shows each survey's link, status, responses and schedule", async () => {
     const s = await overview();
     for (const type of ["client", "employee"]) {
-      assert.equal(s[type].publicUrl, `https://site.test/survey/${type}`);
+      assert.equal(s[type].publicUrl, type === "employee" ? "https://employee.site.test/survey" : "https://site.test/survey");
       assert.ok(s[type].responses >= 1);
       assert.ok("automation" in s[type] && "lastIndividualSendAt" in s[type]);
     }

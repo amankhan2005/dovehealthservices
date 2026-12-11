@@ -22,7 +22,7 @@ import TreatmentRecovery from "./pages/TreatmentRecovery";
 import BookAppointment from "./pages/BookAppointment";
 import MeetTheTeam from "./pages/MeetTheTeam";
 import EducationalResources from "./pages/EducationalResources";
-import Employee from "./pages/Employee";
+import EmployeePortalRedirect from "./employee/EmployeePortalRedirect";
 
 // Strategies Pages
 import PersonalObjective from "./pages/strategies/PersonalObjective";
@@ -60,9 +60,9 @@ export default function App() {
           <Route path="/faq" element={<FAQ />} />
           <Route path="/treatment-recovery" element={<TreatmentRecovery />} />
           <Route path="/book-appointment" element={<BookAppointment />} />
-          <Route path="/employee" element={<Employee />} />
-          {/* Employee surveys open inside the Employee page (Google sign-in required). */}
-          <Route path="/employee/surveys/:key" element={<Employee />} />
+          {/* The employee portal is its own site: employee.dovehealthservices.com. */}
+          <Route path="/employee" element={<EmployeePortalRedirect />} />
+          <Route path="/employee/*" element={<EmployeePortalRedirect />} />
 
           {/* Strategies */}
           <Route path="/strategies/personal-objective" element={<PersonalObjective />} />

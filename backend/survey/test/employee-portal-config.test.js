@@ -1,6 +1,7 @@
 // Employee portal when it is NOT configured (no Google client / domain set): it stays
 // closed while everything else keeps working. Plus unit tests for the email parser and
 // the calendar-day cool-down arithmetic.
+import "./use-no-employee-portal.js";
 import { startTestServer } from "./helpers.js";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,12 +26,12 @@ describe("employee portal without configuration", () => {
     assert.equal((await t.api("GET", "/api/survey/employee/forms")).status, 503);
     const start = await fetch(`${t.base}/api/survey/employee/auth/google/start`, { redirect: "manual" });
     assert.equal(start.status, 303);
-    assert.equal(start.headers.get("location"), "/employee?error=unavailable");
+    assert.equal(start.headers.get("location"), "/?error=unavailable");
   });
 
   test("the rest of the survey API is unaffected", async () => {
     assert.equal((await t.api("GET", "/api/survey/public/surveys/client")).status, 200);
-    assert.equal((await t.api("GET", "/api/survey/public/surveys/employee")).status, 200);
+    assert.equal((await t.api("GET", "/api/survey/public/surveys/employee")).status, 404, "never public");
     const admin = await t.signInAdmin();
     const overview = await t.api("GET", "/api/survey/admin/employee-portal/overview", { token: admin });
     assert.equal(overview.data.config.enabled, false);

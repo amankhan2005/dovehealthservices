@@ -45,28 +45,29 @@ Other fixes in this area:
   Remove them from the repository (and its history) and add `backend/uploads/*.pdf` and
   `backend/uploads/resumes/` to `.gitignore` — this needs the repository owner's decision.
 
-## 1b. Employee area (main website `/employee`)
+## 1b. Employee portal (`employee.dovehealthservices.com`)
 
-**History:** the shared password was first compared in the browser (public), then on the server
-(`POST /api/employee/access`, `EMPLOYEE_PORTAL_PASSWORD`). Both are gone.
+**History:** the shared employee password was first compared in the browser (public), then on the
+server (`POST /api/employee/access`, `EMPLOYEE_PORTAL_PASSWORD`). Both are gone. The main website's
+`/employee` page now forwards to the employee portal.
 
 **Now — Google sign-in only** (details: `survey/EMPLOYEE_PORTAL.md`):
-1. The Employee page shows one button, **Continue with Google**. No password is asked for or stored.
+1. The portal shows one button, **Continue with Google**. No password is asked for or stored.
 2. The API runs the OAuth authorization-code flow with PKCE, state and nonce, exchanges the code
    server to server, and verifies Google's ID token itself (signature, issuer, audience, expiry,
    nonce). Nothing the browser sends about the person's identity is used.
 3. Access requires `email_verified`, an email whose domain **equals** `EMPLOYEE_ALLOWED_EMAIL_DOMAINS`
-   (parsed, no suffix matching, ASCII only) and, by default, Google's Workspace `hd` claim for that
-   domain. Personal accounts and lookalike domains are refused.
-4. The session is an HttpOnly, Secure, SameSite=Strict, host-only cookie on the website's domain
-   (`__Host-dove_employee_session`), reached through the website's signed proxy; separate from the
-   admin session. State-changing requests need the per-session CSRF token and the website's origin.
-5. The staff forms list (`backend/config/employeeForms.js`, shown with QR codes) and the employee
-   surveys are returned only for a valid employee session (`GET /api/survey/employee/resources`,
-   `/forms`). Responses are `Cache-Control: no-store`.
+   (parsed, no suffix matching, ASCII only) and, by default, Google's Workspace `hd` claim.
+4. The session is a persistent HttpOnly, Secure, SameSite=Strict, host-only cookie on the employee
+   subdomain (`__Host-dove_employee_session`), validated on the server on every request (expiry, idle
+   limit, revocation); new on every sign-in; revoked and cleared on sign-out. Completely separate
+   from the Super Admin session. State-changing requests need the CSRF token and the portal's origin.
+5. The staff forms list (`backend/config/employeeForms.js`, with QR codes) and the employee survey
+   are returned only for a valid employee session. Responses are `Cache-Control: no-store`.
+6. The employee survey has no public route or API (404).
 
 Each person signs in with their own account, so access ends when their Workspace account is
-suspended, or when a Super Admin switches them off (Dashboard → Employee area). The form links
+suspended, or when a Super Admin switches them off (Dashboard → Employee portal). The form links
 themselves are not secret once opened; whoever has a link can open it.
 
 ## 2. MongoDB driver

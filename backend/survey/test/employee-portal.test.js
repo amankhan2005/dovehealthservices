@@ -16,7 +16,7 @@ let t;
 let google;
 let admin;
 const realNow = clock.now;
-const REDIRECT_URI = "https://site.test/api/survey/employee/auth/google/callback";
+const REDIRECT_URI = "https://employee.site.test/api/survey/employee/auth/google/callback";
 
 before(async () => {
   google = await startFakeGoogle({ clientId: CLIENT_ID, clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET, redirectUri: REDIRECT_URI });
@@ -131,7 +131,7 @@ describe("Google sign-in", () => {
     const who = staff({ name: "Jamie Rivera" });
     const r = await googleSignIn(who);
     assert.equal(r.res.status, 303);
-    assert.equal(r.location, "https://site.test/employee");
+    assert.equal(r.location, "https://employee.site.test/");
     const c = setCookieLine(r.res, EMPLOYEE_SESSION_COOKIE);
     assert.match(c, /^__Host-dove_employee_session=/);
     assert.match(c, /HttpOnly/);
@@ -159,7 +159,7 @@ describe("Google sign-in", () => {
     for (const v of [false, undefined, "false"]) {
       const who = staff({ email_verified: v });
       const r = await googleSignIn(who);
-      assert.equal(r.location, "https://site.test/employee?error=unverified");
+      assert.equal(r.location, "https://employee.site.test/?error=unverified");
       assert.equal(r.cookie, null);
       assert.equal(await EmployeeAccount.exists({ googleSub: who.sub }), null);
     }
@@ -169,7 +169,7 @@ describe("Google sign-in", () => {
   test("personal accounts are refused", async () => {
     for (const email of ["someone@gmail.com", "someone@yahoo.com", "someone@outlook.com", "someone@icloud.com"]) {
       const r = await googleSignIn(staff({ email, hd: undefined }));
-      assert.equal(r.location, "https://site.test/employee?error=domain", email);
+      assert.equal(r.location, "https://employee.site.test/?error=domain", email);
       assert.equal(r.cookie, null, email);
     }
     const log = await AuditLog.findOne({ action: "employee.login_rejected", "details.domain": "gmail.com" }).lean();
@@ -194,15 +194,15 @@ describe("Google sign-in", () => {
     for (const email of bad) {
       const r = await googleSignIn(staff({ email, hd: COMPANY_DOMAIN }));
       assert.equal(r.cookie, null, email);
-      assert.match(r.location, /\/employee\?error=domain$/, email);
+      assert.match(r.location, /employee\.site\.test\/\?error=domain$/, email);
     }
   });
 
   test("a company address without Google Workspace management is refused", async () => {
     const noHd = await googleSignIn(staff({ hd: undefined }));
-    assert.equal(noHd.location, "https://site.test/employee?error=workspace");
+    assert.equal(noHd.location, "https://employee.site.test/?error=workspace");
     const otherHd = await googleSignIn(staff({ hd: "gmail.com" }));
-    assert.equal(otherHd.location, "https://site.test/employee?error=workspace");
+    assert.equal(otherHd.location, "https://employee.site.test/?error=workspace");
   });
 
   test("the browser can't supply its own identity: forged state, nonce, PKCE, signature or audience fail", async () => {
@@ -216,12 +216,12 @@ describe("Google sign-in", () => {
     for (const [tamper, error] of cases) {
       const r = await googleSignIn(staff(), tamper);
       assert.equal(r.cookie, null, JSON.stringify(tamper));
-      assert.equal(r.location, `https://site.test/employee?error=${error}`, JSON.stringify(tamper));
+      assert.equal(r.location, `https://employee.site.test/?error=${error}`, JSON.stringify(tamper));
     }
     for (const claims of [{ aud: "someone-elses-client" }, { iss: "https://evil.example" }, { exp: Math.floor(Date.now() / 1000) - 3600 }, { sub: "" }]) {
       const r = await googleSignIn(staff(claims));
       assert.equal(r.cookie, null, JSON.stringify(claims));
-      assert.equal(r.location, "https://site.test/employee?error=google", JSON.stringify(claims));
+      assert.equal(r.location, "https://employee.site.test/?error=google", JSON.stringify(claims));
     }
     // No email can be posted to the API: there is no such endpoint.
     for (const path of ["/auth/login", "/auth/google", "/auth/google/callback"]) {
@@ -235,7 +235,7 @@ describe("Google sign-in", () => {
     const start = await fetch(`${t.base}/api/survey/employee/auth/google/start`, { redirect: "manual" });
     const oauth = cookieValue(start, EMPLOYEE_OAUTH_COOKIE);
     const cb = await fetch(`${t.base}/api/survey/employee/auth/google/callback?error=access_denied&state=x`, { redirect: "manual", headers: { Cookie: `${EMPLOYEE_OAUTH_COOKIE}=${oauth}` } });
-    assert.equal(cb.headers.get("location"), "https://site.test/employee?error=cancelled");
+    assert.equal(cb.headers.get("location"), "https://employee.site.test/?error=cancelled");
   });
 });
 
@@ -243,7 +243,7 @@ describe("Google sign-in", () => {
 
 describe("employee sessions", () => {
   test("every employee API needs a session; changes need the CSRF token and the portal's origin", async () => {
-    for (const [m, p] of [["GET", "/me"], ["GET", "/forms"], ["GET", "/forms/employee-feedback"], ["POST", "/forms/employee-feedback/submissions"], ["POST", "/auth/logout"]]) {
+    for (const [m, p] of [["GET", "/me"], ["GET", "/forms"], ["GET", "/forms/employee-feedback"], ["POST", "/forms/employee-feedback/submissions"], ["GET", "/resources"]]) {
       const r = await emp(m, p, { body: m === "POST" ? {} : undefined });
       assert.equal(r.status, 401, `${m} ${p}`);
     }
@@ -252,7 +252,10 @@ describe("employee sessions", () => {
     assert.equal(noCsrf.data.code, "CSRF_REJECTED");
     const foreign = await emp("POST", "/auth/logout", { cookie: s.cookie, csrf: s.csrf, headers: { Origin: "https://evil.example" } });
     assert.equal(foreign.data.code, "ORIGIN_REJECTED");
-    const ok = await emp("POST", "/auth/logout", { cookie: s.cookie, csrf: s.csrf, headers: { Origin: "https://site.test" } });
+    // The main website's origin isn't the employee portal: refused as well.
+    const mainSite = await emp("POST", "/forms/employee-feedback/submissions", { cookie: s.cookie, csrf: s.csrf, headers: { Origin: "https://site.test" }, body: {} });
+    assert.equal(mainSite.data.code, "ORIGIN_REJECTED");
+    const ok = await emp("POST", "/auth/logout", { cookie: s.cookie, csrf: s.csrf, headers: { Origin: "https://employee.site.test" } });
     assert.equal(ok.status, 200);
   });
 
@@ -297,7 +300,7 @@ describe("employee forms and the 15-day rule", () => {
     assert.equal(fb.cooldownDays, 15);
     assert.deepEqual(data.history, []);
     const form = (await emp("GET", "/forms/employee-feedback", s)).data;
-    const pub = (await t.api("GET", "/api/survey/public/surveys/employee")).data;
+    const pub = (await t.getSurvey("employee")).data;
     assert.deepEqual(form.questions.map((q) => q.prompt), pub.questions.map((q) => q.prompt), "same questions as the employee survey");
     assert.ok(form.privacyNotice);
   });
@@ -422,15 +425,18 @@ describe("employee forms and the 15-day rule", () => {
     }
   });
 
-  test("switching off the PUBLIC employee survey link doesn't close the portal form", async () => {
+  test("the Surveys page switch for the employee survey also closes it in the portal", async () => {
+    const s = await googleSignIn(staff());
     await Survey.updateOne({ type: "employee" }, { $set: { active: false } });
     try {
-      assert.equal((await t.api("GET", "/api/survey/public/surveys/employee")).status, 404, "public link closed");
-      const s = await googleSignIn(staff());
-      assert.equal((await submit(s)).status, 201, "portal still accepts submissions");
+      assert.equal((await t.api("GET", "/api/survey/public/surveys/employee")).status, 404, "never public");
+      assert.ok(!(await emp("GET", "/forms", s)).data.forms.some((f) => f.key === "employee-feedback"));
+      assert.equal((await emp("GET", "/forms/employee-feedback", s)).status, 404);
+      assert.ok([404, 409].includes((await submit(s, "employee-feedback", {})).status));
     } finally {
       await Survey.updateOne({ type: "employee" }, { $set: { active: true } });
     }
+    assert.equal((await submit(s)).status, 201, "open again once switched back on");
   });
 
   test("an employee only ever sees their own history", async () => {
@@ -522,7 +528,7 @@ describe("Super Admin review", () => {
     assert.equal((await t.api("PATCH", `/api/survey/admin/employee-portal/employees/${id}`, { token: admin, body: { active: false } })).status, 200);
     assert.equal((await emp("GET", "/me", s)).status, 401, "existing session ended");
     const again = await googleSignIn(who);
-    assert.equal(again.location, "https://site.test/employee?error=disabled");
+    assert.equal(again.location, "https://employee.site.test/?error=disabled");
     assert.ok(await AuditLog.exists({ action: "employee.disabled", targetId: id }));
   });
 
@@ -547,5 +553,122 @@ describe("public client feedback stays public", () => {
     assert.equal(stored.source, "public");
     assert.equal(stored.employeeAccount, null);
     assert.equal(await EmployeeFormState.countDocuments({ formKey: "client" }), 0);
+  });
+});
+
+// ---------------------------------------------------------------- persistence, logout, isolation
+
+describe("persistent employee sessions", () => {
+  test("the session cookie is persistent (survives closing the browser) for 30 days by default", async () => {
+    const r = await googleSignIn(staff());
+    const c = setCookieLine(r.res, EMPLOYEE_SESSION_COOKIE);
+    const maxAge = Number(/Max-Age=(\d+)/.exec(c)[1]);
+    assert.ok(Math.abs(maxAge - 30 * 86_400) < 5, `Max-Age=${maxAge}`);
+    for (const attr of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"]) assert.ok(c.includes(attr), attr);
+    assert.ok(!/Domain=/i.test(c), "host-only: never shared with dovehealthservices.com or other subdomains");
+    // "Reopening the browser" = presenting the same cookie later: still signed in.
+    assert.equal((await emp("GET", "/me", { cookie: r.cookie })).status, 200);
+    const session = await EmployeeSession.findOne({}).sort({ createdAt: -1 }).lean();
+    assert.ok(session.expiresAt - session.createdAt > 29 * 86_400_000);
+  });
+
+  test("an idle, expired or revoked session is refused and stays refused", async () => {
+    for (const change of [
+      { lastSeenAt: new Date(Date.now() - 8 * 86_400_000) },
+      { expiresAt: new Date(Date.now() - 1000) },
+      { revokedAt: new Date() },
+    ]) {
+      const r = await googleSignIn(staff());
+      const session = await EmployeeSession.findOne({}).sort({ createdAt: -1 });
+      await EmployeeSession.updateOne({ _id: session._id }, { $set: change });
+      assert.equal((await emp("GET", "/me", { cookie: r.cookie })).status, 401, JSON.stringify(change));
+      assert.equal((await emp("GET", "/forms", { cookie: r.cookie })).status, 401);
+    }
+  });
+
+  test("sign-in replaces any session the browser already had (session fixation)", async () => {
+    const who = staff();
+    const first = await googleSignIn(who);
+    // Present the first session's cookie during the next sign-in, as a browser would.
+    const start = await fetch(`${t.base}/api/survey/employee/auth/google/start`, { redirect: "manual" });
+    const to = new URL(start.headers.get("location"));
+    const code = google.issueCode({ challenge: to.searchParams.get("code_challenge"), nonce: to.searchParams.get("nonce"), claims: who });
+    const cb = await fetch(`${t.base}/api/survey/employee/auth/google/callback?code=${code}&state=${encodeURIComponent(to.searchParams.get("state"))}`, {
+      redirect: "manual",
+      headers: { Cookie: `${EMPLOYEE_OAUTH_COOKIE}=${encodeURIComponent(cookieValue(start, EMPLOYEE_OAUTH_COOKIE))}; ${first.cookie}` },
+    });
+    assert.equal(cb.status, 303);
+    const second = cookieValue(cb, EMPLOYEE_SESSION_COOKIE);
+    assert.ok(second && `${EMPLOYEE_SESSION_COOKIE}=${encodeURIComponent(second)}` !== first.cookie, "a new session id");
+    assert.equal((await emp("GET", "/me", { cookie: first.cookie })).status, 401, "the earlier session is ended");
+    assert.equal((await emp("GET", "/me", { cookie: `${EMPLOYEE_SESSION_COOKIE}=${encodeURIComponent(second)}` })).status, 200);
+  });
+
+  test("sign-out without a valid session still clears the cookie; a live session needs CSRF", async () => {
+    const none = await fetch(`${t.base}/api/survey/employee/auth/logout`, { method: "POST" });
+    assert.equal(none.status, 200);
+    assert.match(setCookieLine(none, EMPLOYEE_SESSION_COOKIE), /Max-Age=0/);
+    const r = await googleSignIn(staff());
+    const noCsrf = await fetch(`${t.base}/api/survey/employee/auth/logout`, { method: "POST", headers: { Cookie: r.cookie } });
+    assert.equal(noCsrf.status, 403);
+    assert.equal((await emp("GET", "/me", { cookie: r.cookie })).status, 200, "not signed out by a forged request");
+  });
+
+  test("employee and admin sign-out are independent", async () => {
+    const e = await googleSignIn(staff());
+    const a = await t.signInAdmin();
+    // Admin sign-out leaves the employee signed in ...
+    await fetch(`${t.base}/api/survey/auth/logout`, { method: "POST", headers: { Cookie: a.cookie, "X-CSRF-Token": a.csrf, "Content-Type": "application/json" }, body: "{}" });
+    assert.equal((await emp("GET", "/me", { cookie: e.cookie })).status, 200);
+    // ... and employee sign-out leaves another admin session alone.
+    const a2 = await t.signInAdmin();
+    await emp("POST", "/auth/logout", { cookie: e.cookie, csrf: e.csrf });
+    assert.equal((await emp("GET", "/me", { cookie: e.cookie })).status, 401);
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: a2 })).status, 200);
+    // The employee sign-out never clears the admin cookie (and vice versa).
+    const out = await fetch(`${t.base}/api/survey/employee/auth/logout`, { method: "POST" });
+    assert.ok(!out.headers.getSetCookie().some((c) => c.startsWith(SESSION_COOKIE)));
+  });
+});
+
+describe("portal details", () => {
+  test("/forms names the survey opened at /survey", async () => {
+    const s = await googleSignIn(staff());
+    assert.equal((await emp("GET", "/forms", s)).data.defaultForm, "employee-feedback");
+  });
+
+  test("a portal submission completes that employee's open invitation emails", async () => {
+    const { Invitation, Recipient, Campaign } = await import("../models/index.js");
+    const who = staff();
+    const recipient = await t.api("POST", "/api/survey/admin/recipients", { token: admin, body: { audience: "employee", name: who.name, email: who.email, tags: [] } });
+    assert.equal(recipient.status, 201, JSON.stringify(recipient.data));
+    const camp = await t.api("POST", "/api/survey/admin/campaigns", { token: admin, body: { name: "Pulse", surveyType: "employee", audience: { mode: "selected", recipientIds: [recipient.data.recipient.id] }, recurring: false } });
+    await t.api("POST", `/api/survey/admin/campaigns/${camp.data.campaign.id}/send`, { token: admin, body: {} });
+    const { runSchedulerTick } = await import("../services/scheduler.js");
+    await runSchedulerTick();
+    const inv = await Invitation.findOne({ campaign: camp.data.campaign.id }).lean();
+    assert.ok(inv && !inv.completedAt);
+    const s = await googleSignIn(who);
+    assert.equal((await submit(s)).status, 201);
+    const done = await Invitation.findById(inv._id).lean();
+    assert.ok(done.completedAt && done.response, "invitation completed by the portal submission");
+    assert.ok((await Recipient.findById(recipient.data.recipient.id).lean()).lastCompletedAt);
+    assert.ok(await Campaign.exists({ _id: camp.data.campaign.id }));
+  });
+
+  test("the Super Admin submission view shows the verified full company email (audited)", async () => {
+    const who = staff({ name: "Quinn Verified" });
+    const s = await googleSignIn(who);
+    const res = await submit(s);
+    const detail = await t.api("GET", `/api/survey/admin/employee-portal/submissions/${res.data.id}`, { token: admin });
+    assert.equal(detail.data.submission.employee.name, "Quinn Verified");
+    assert.equal(detail.data.submission.employee.email, who.email);
+    assert.equal(detail.data.submission.formName, "Employee Feedback Survey");
+    assert.ok(detail.data.submission.submittedAt);
+    assert.ok(detail.data.submission.response.answers.length > 0);
+    assert.ok(await AuditLog.exists({ action: "employee_submission.viewed", targetId: res.data.id }));
+    // An employee session can't read it.
+    const asEmployee = await fetch(`${t.base}/api/survey/admin/employee-portal/submissions/${res.data.id}`, { headers: { Cookie: s.cookie } });
+    assert.equal(asEmployee.status, 401);
   });
 });

@@ -1,7 +1,7 @@
-// Employee page ↔ API. Same origin on purpose: /api/survey/employee/* on the website's
-// own domain is forwarded to the API by Netlify's signed proxy (vite.config.js does the
-// same in development), so the Google sign-in session is a first-party HttpOnly cookie
-// that this code never sees. The per-session CSRF token is kept in memory only.
+// Employee portal ↔ API. Same origin on purpose: /api/survey/employee/* on
+// employee.dovehealthservices.com is forwarded to the API by Netlify's signed proxy
+// (vite.config.js does the same in development), so the Google sign-in session is a
+// first-party HttpOnly cookie on the employee subdomain that this code never sees. The per-session CSRF token is kept in memory only.
 // Identity is never sent from here: the server takes it from Google's verified token.
 
 const ROOT = "/api/survey/employee";

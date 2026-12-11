@@ -33,7 +33,7 @@ async function makeAdmin() {
 }
 
 async function getSurvey(type) {
-  const res = await t.api("GET", `/api/survey/public/surveys/${type}`);
+  const res = await t.getSurvey(type);
   assert.equal(res.status, 200);
   return res.data;
 }
@@ -51,15 +51,13 @@ function fullAnswers(questions, rating = 4) {
 
 async function submit(type, overrides = {}) {
   const { questions } = await getSurvey(type);
-  return t.api("POST", `/api/survey/public/surveys/${type}/responses`, {
-    body: {
+  return t.submitSurvey(type, {
       name: "Alex Rivera",
       email: "abcdefh@gmail.com",
       consent: true,
       answers: fullAnswers(questions, overrides.rating ?? 4),
       comment: "Thanks for asking.",
       ...overrides.body,
-    },
   });
 }
 
@@ -101,9 +99,11 @@ describe("public surveys", () => {
     assert.ok(emp.survey.privacyNotice.length > 20);
   });
 
-  test("unknown survey type is rejected", async () => {
-    const res = await t.api("GET", "/api/survey/public/surveys/admin");
-    assert.equal(res.status, 400);
+  test("unknown survey types — and the employee survey — are not public", async () => {
+    for (const type of ["admin", "employee"]) {
+      assert.equal((await t.api("GET", `/api/survey/public/surveys/${type}`)).status, 404, type);
+      assert.equal((await t.api("POST", `/api/survey/public/surveys/${type}/responses`, { body: { name: "A B", email: "a@b.co", consent: true, answers: {} } })).status, 404, type);
+    }
   });
 
   test("valid employee submission is stored with encrypted, masked contact details", async () => {
@@ -118,31 +118,36 @@ describe("public surveys", () => {
     assert.ok(doc.answers.every((a) => a.prompt && a.category && a.questionVersion === 1));
   });
 
-  test("required fields and consent are validated", async () => {
-    const res = await t.api("POST", "/api/survey/public/surveys/employee/responses", { body: { answers: {} } });
+  test("required fields and consent are validated (public client survey)", async () => {
+    const res = await t.api("POST", "/api/survey/public/surveys/client/responses", { body: { answers: {} } });
     assert.equal(res.status, 400);
     assert.ok(res.data.errors.name);
     assert.ok(res.data.errors.email);
     assert.ok(res.data.errors.consent);
 
-    const missing = await t.api("POST", "/api/survey/public/surveys/employee/responses", {
+    const required = (await getSurvey("client")).questions.filter((q) => q.required).length;
+    const missing = await t.api("POST", "/api/survey/public/surveys/client/responses", {
       body: { name: "Alex Rivera", email: "a@b.co", consent: true, answers: {} },
     });
     assert.equal(missing.status, 400);
-    assert.equal(Object.keys(missing.data.errors.answers).length, 5); // 5 required questions
+    assert.equal(Object.keys(missing.data.errors.answers).length, required);
   });
 
   test("ratings outside 1–5 and unknown options are rejected", async () => {
-    const { questions } = await getSurvey("employee");
-    const answers = fullAnswers(questions);
-    const rating = questions.find((q) => q.type === "rating");
-    const choice = questions.find((q) => q.type === "single_choice");
-    for (const bad of [{ [rating.id]: 6 }, { [rating.id]: 2.5 }, { [rating.id]: "5; drop" }, { [choice.id]: "nope" }]) {
-      const res = await t.api("POST", "/api/survey/public/surveys/employee/responses", {
-        body: { name: "Alex Rivera", email: "a@b.co", consent: true, answers: { ...answers, ...bad } },
+    // Answer validation is shared by both surveys: the public client form ...
+    const cli = (await getSurvey("client")).questions;
+    const cliRating = cli.find((q) => q.type === "rating");
+    for (const bad of [{ [cliRating.id]: 6 }, { [cliRating.id]: 2.5 }, { [cliRating.id]: "5; drop" }]) {
+      const res = await t.api("POST", "/api/survey/public/surveys/client/responses", {
+        body: { name: "Alex Rivera", email: "a@b.co", consent: true, answers: { ...fullAnswers(cli), ...bad } },
       });
       assert.equal(res.status, 400, JSON.stringify(bad));
     }
+    // ... and the employee survey's choice questions.
+    const { questions } = await getSurvey("employee");
+    const choice = questions.find((q) => q.type === "single_choice");
+    const res = await t.submitSurvey("employee", { name: "Alex Rivera", email: "a@b.co", consent: true, answers: { ...fullAnswers(questions), [choice.id]: "nope" } });
+    assert.equal(res.status, 400);
   });
 
   test("honeypot submissions are accepted silently but not stored", async () => {
@@ -475,7 +480,10 @@ describe("email campaigns and the 15-day schedule", () => {
     assert.equal(res.status, 200);
     await runSchedulerTick();
     assert.equal(memoryOutbox.length, 3);
-    assert.ok(memoryOutbox.every((m) => m.subject && m.html.includes("Start the survey") && m.text.includes("https://site.test/survey/employee?invite=")));
+    // Employee invitations link to the employee portal (Google sign-in), never to the
+    // public /survey page, and carry no personal token.
+    assert.ok(memoryOutbox.every((m) => m.subject && m.html.includes("Start the survey") && m.text.includes("https://employee.site.test/survey")));
+    assert.ok(memoryOutbox.every((m) => !m.text.includes("invite=") && !m.text.includes("https://site.test/survey/employee")));
     const c = await Campaign.findById(campaign.id).lean();
     assert.equal(c.currentCycle, 1);
     const days = (c.nextRunAt - c.lastRunAt) / 86_400_000;
@@ -510,30 +518,29 @@ describe("email campaigns and the 15-day schedule", () => {
     );
   });
 
-  test("a personal link prefills the form, records completion and can only be used once", async () => {
-    const msg = memoryOutbox.find((m) => m.to === "eli@dove.test");
-    const token = tokenFromLink(msg.text);
+  test("an employee invitation no longer opens a public form; completion is still recorded once", async () => {
+    const { decrypt } = await import("../lib/crypto.js");
+    const recipientInv = await Invitation.findOne({ campaign: campaign.id, cycle: 1 }).populate("recipient").lean();
+    const inv = await Invitation.findById(recipientInv._id).select("+tokenEnc").lean();
+    const token = decrypt(inv.tokenEnc);
+    // An old-style link with the token: the API points to the employee portal and reveals nothing else.
     const info = await t.api("GET", `/api/survey/public/invitations/${encodeURIComponent(token)}`);
-    assert.equal(info.data.status, "valid");
-    assert.equal(info.data.recipient.email, "eli@dove.test");
-    assert.equal(info.data.surveyType, "employee");
-
+    assert.equal(info.data.status, "employee_portal");
+    assert.equal(info.data.portalUrl, "https://employee.site.test/survey");
+    assert.ok(!info.data.recipient, "no name or email disclosed");
     const { questions } = await getSurvey("employee");
-    const body = { name: "Eli Stone", email: "eli@dove.test", consent: true, answers: fullAnswers(questions), inviteToken: token };
-    assert.equal((await t.api("POST", "/api/survey/public/surveys/client/responses", { body: { ...body, answers: {} } })).status, 400);
-    const first = await t.api("POST", "/api/survey/public/surveys/employee/responses", { body });
+    // The token can't be used to submit publicly, to either survey.
+    assert.equal((await t.api("POST", "/api/survey/public/surveys/employee/responses", { body: { name: "Eli Stone", email: "eli@dove.test", consent: true, answers: fullAnswers(questions), inviteToken: token } })).status, 404);
+    assert.equal((await t.api("POST", "/api/survey/public/surveys/client/responses", { body: { name: "Eli Stone", email: "eli@dove.test", consent: true, answers: {}, inviteToken: token } })).status, 400);
+
+    // Completion of an invitation is still counted once (as for responses stored before the portal).
+    const first = await t.submitSurvey("employee", { name: "Eli Stone", email: "eli@dove.test", consent: true, answers: fullAnswers(questions), inviteToken: token });
     assert.equal(first.status, 201);
-    const second = await t.api("POST", "/api/survey/public/surveys/employee/responses", { body });
-    assert.equal(second.status, 409);
-
-    const inv = await Invitation.findOne({ tokenHash: crypto.createHash("sha256").update(token).digest("hex") }).lean();
-    assert.ok(inv.completedAt && inv.openedAt);
-    const resp = await Response.findById(first.data.id).lean();
-    assert.equal(resp.source, "invitation");
-
+    const done = await Invitation.findById(inv._id).lean();
+    assert.ok(done.completedAt);
+    assert.equal((await Response.findById(first.data.id).lean()).source, "invitation");
     const detail = await t.api("GET", `/api/survey/admin/campaigns/${campaign.id}`, { token: tokens.admin3 });
-    const total = detail.data.runs.reduce((s, r) => s + r.stats.completed, 0);
-    assert.equal(total, 1);
+    assert.equal(detail.data.runs.reduce((sum, r) => sum + r.stats.completed, 0), 1);
   });
 
   test("forged or garbage invitation tokens are rejected", async () => {

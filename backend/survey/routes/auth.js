@@ -21,7 +21,7 @@ import { checkEnvCredentials, checkEnvPassword, credentialTag, envAdmin, ENV_MAN
 import { isSuperAdmin, permissionsFor } from "../lib/permissions.js";
 import { hashRecoveryCode, newRecoveryCodes, newTotpSecret, otpauthUri, verifyTotp } from "../lib/totp.js";
 import { loginLimiter } from "../middleware/rateLimits.js";
-import { clearSessionCookie, csrfTokenFor, requireAdmin, setSessionCookie, stepUpHash } from "../middleware/auth.js";
+import { adminCsrfValid, clearSessionCookie, csrfTokenFor, presentedAdminSession, requireAdmin, setSessionCookie, stepUpHash } from "../middleware/auth.js";
 import { audit, requestMeta } from "../services/audit.js";
 
 const router = express.Router();
@@ -194,14 +194,25 @@ router.post(
   })
 );
 
+// Sign-out. Always clears the session cookie (same name and attributes it was set with),
+// even if the session already ended — previously an ended session got a plain 401 and the
+// stale cookie stayed. A session that is still on record is revoked on the server, which
+// needs its CSRF token, so another site can't sign an admin out.
 router.post(
   "/logout",
-  requireAdmin,
   ah(async (req, res) => {
-    await AdminSession.updateOne({ _id: req.adminSession._id }, { $set: { revokedAt: new Date() } });
+    res.set("Cache-Control", "no-store");
+    const session = await presentedAdminSession(req);
+    if (session && !adminCsrfValid(req, session)) {
+      return res.status(403).json({ ok: false, code: "CSRF_REJECTED", message: "This request was blocked. Please reload the page and try again." });
+    }
+    if (session) {
+      await AdminSession.updateOne({ _id: session._id }, { $set: { revokedAt: new Date(), reauthTokenHash: null, reauthUntil: null } });
+      const user = await AdminUser.findById(session.user);
+      await audit(req, "auth.logout", { actor: user || undefined });
+    }
     clearSessionCookie(res);
-    await audit(req, "auth.logout");
-    res.json({ ok: true });
+    res.json({ ok: true, signedOut: true });
   })
 );
 

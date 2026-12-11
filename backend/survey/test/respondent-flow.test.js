@@ -1,5 +1,7 @@
 // Confirmed respondent requirements:
-//  - employees and clients answer without any account, password or login;
+//  - clients answer the public survey without any account, password or login;
+//  - the employee survey is never public: employees answer it in the employee portal
+//    (employee.dovehealthservices.com, Google sign-in — employee-portal.test.js);
 //  - each audience gets only its own survey link;
 //  - the client page shows friendly wording, never an internal label;
 //  - admin views mask emails as abc***@domain.
@@ -25,7 +27,7 @@ after(async () => {
 });
 
 async function answersFor(type) {
-  const { questions } = (await t.api("GET", `/api/survey/public/surveys/${type}`)).data;
+  const { questions } = (await t.getSurvey(type)).data;
   const answers = {};
   for (const q of questions) {
     if (q.type === "rating") answers[q.id] = 4;
@@ -36,6 +38,7 @@ async function answersFor(type) {
   return answers;
 }
 
+// Always the PUBLIC API: the employee survey must be refused there.
 const respond = async (type, extra = {}) =>
   t.api("POST", `/api/survey/public/surveys/${type}/responses`, {
     body: { name: "Robin Example", email: "robin.example@example.org", consent: true, answers: await answersFor(type), ...extra },
@@ -44,11 +47,14 @@ const respond = async (type, extra = {}) =>
 const tokenFrom = (text) => decodeURIComponent(text.match(/invite=([A-Za-z0-9_%-]+)/)[1]);
 
 describe("no respondent login; access settings", () => {
-  test("both surveys are public: anyone with the link can respond, no invitation needed", async () => {
-    const emp = (await t.api("GET", "/api/survey/public/surveys/employee")).data.survey;
+  test("only the client survey is public; the employee survey and its questions are not exposed", async () => {
     const cli = (await t.api("GET", "/api/survey/public/surveys/client")).data.survey;
-    assert.equal(emp.allowPublicResponses, true);
     assert.equal(cli.allowPublicResponses, true);
+    const emp = await t.api("GET", "/api/survey/public/surveys/employee");
+    assert.equal(emp.status, 404);
+    const empQuestions = (await t.getSurvey("employee")).data.questions;
+    assert.ok(empQuestions.length > 0);
+    assert.ok(!empQuestions.some((q) => JSON.stringify(emp.data).includes(q.prompt)), "no employee question text in the public answer");
   });
 
   test("clients submit through the direct link with no invitation, account or Authorization header", async () => {
@@ -57,11 +63,11 @@ describe("no respondent login; access settings", () => {
     assert.ok(res.data.thankYouMessage, "no confirmation message");
   });
 
-  test("employees submit through the public link without an invitation; made-up invitation tokens are refused", async () => {
-    const none = await respond("employee");
-    assert.equal(none.status, 201, JSON.stringify(none.data));
-    assert.ok(none.data.thankYouMessage);
-    assert.equal((await respond("employee", { inviteToken: "not-a-real-token" })).status, 400);
+  test("nobody can submit the employee survey through a public route, with or without a token", async () => {
+    const before = await (await import("../models/index.js")).Response.countDocuments({ surveyType: "employee" });
+    assert.equal((await respond("employee")).status, 404);
+    assert.equal((await respond("employee", { inviteToken: "not-a-real-token" })).status, 404);
+    assert.equal(await (await import("../models/index.js")).Response.countDocuments({ surveyType: "employee" }), before);
   });
 
   test("name and email are still required from respondents", async () => {
@@ -84,7 +90,7 @@ describe("client-facing wording", () => {
     const { survey } = (await t.api("GET", "/api/survey/public/surveys/client")).data;
     assert.equal(survey.title, "We'd Love to Hear About Your Experience");
     assert.doesNotMatch(survey.title, /client/i);
-    const emp = (await t.api("GET", "/api/survey/public/surveys/employee")).data.survey;
+    const emp = (await t.getSurvey("employee")).data.survey;
     assert.equal(emp.title, "Employee Feedback Survey");
   });
 
@@ -132,7 +138,8 @@ describe("each audience receives only its own link", () => {
     await runSchedulerTick();
     const sent = memoryOutbox.slice(start);
     assert.deepEqual(sent.map((m) => m.to).sort(), ["eli.nurse@dove.test", "erin.staff@dove.test"]);
-    assert.ok(sent.every((m) => /https:\/\/site\.test\/survey\/employee\?invite=/.test(m.text)));
+    // Employees are sent to the employee portal (sign-in), never to the public /survey page.
+    assert.ok(sent.every((m) => m.text.includes("https://employee.site.test/survey") && !/invite=|site\.test\/survey\/employee/.test(m.text)));
   });
 
   test("a client campaign emails only clients, with the client link and friendly wording", async () => {
@@ -153,31 +160,35 @@ describe("each audience receives only its own link", () => {
   });
 
   test("an employee invitation cannot be used on the client survey (or vice versa)", async () => {
-    const empMail = memoryOutbox.find((m) => m.to === "erin.staff@dove.test");
+    const { decrypt } = await import("../lib/crypto.js");
+    const empInv = await Invitation.findOne({ surveyType: "employee" }).select("+tokenEnc").lean();
     const cliMail = memoryOutbox.find((m) => m.to === "casey.client@example.org");
-    const wrong1 = await respond("client", { inviteToken: tokenFrom(empMail.text) });
+    const wrong1 = await respond("client", { inviteToken: decrypt(empInv.tokenEnc) });
     const wrong2 = await respond("employee", { inviteToken: tokenFrom(cliMail.text) });
     assert.equal(wrong1.status, 400);
-    assert.equal(wrong2.status, 400);
+    assert.equal(wrong2.status, 404, "the employee survey has no public route at all");
   });
 
-  test("an employee with a valid invitation submits without logging in; each link works once", async () => {
-    const token = tokenFrom(memoryOutbox.find((m) => m.to === "erin.staff@dove.test").text);
+  test("an employee invitation sends employees to the portal, not to a public form", async () => {
+    const { decrypt } = await import("../lib/crypto.js");
+    const inv = await Invitation.findOne({ surveyType: "employee" }).select("+tokenEnc").lean();
+    const opened = await t.api("GET", `/api/survey/public/invitations/${encodeURIComponent(decrypt(inv.tokenEnc))}`);
+    assert.equal(opened.data.status, "employee_portal");
+    assert.equal(opened.data.portalUrl, "https://employee.site.test/survey");
+    assert.ok(!opened.data.recipient, "the invitee's name and email are not disclosed");
+  });
+
+  test("a client invitation works once; an expired one is refused", async () => {
+    const token = tokenFrom(memoryOutbox.find((m) => m.to === "casey.client@example.org").text);
     const opened = await t.api("GET", `/api/survey/public/invitations/${encodeURIComponent(token)}`);
     assert.equal(opened.data.status, "valid");
-    assert.equal(opened.data.surveyType, "employee");
-    const res = await respond("employee", { inviteToken: token });
-    assert.equal(res.status, 201, JSON.stringify(res.data));
-    assert.ok(res.data.thankYouMessage);
-    assert.equal((await respond("employee", { inviteToken: token })).status, 409);
-  });
-
-  test("an expired employee invitation is refused", async () => {
-    const token = tokenFrom(memoryOutbox.find((m) => m.to === "eli.nurse@dove.test").text);
-    const inv = await Invitation.findOne({ surveyType: "employee", completedAt: null });
+    assert.equal((await respond("client", { inviteToken: token, email: "casey.client@example.org" })).status, 201);
+    assert.equal((await respond("client", { inviteToken: token, email: "casey.client@example.org" })).status, 409);
+    const other = tokenFrom(memoryOutbox.find((m) => m.to === "chris.client@example.org").text);
+    const inv = await Invitation.findOne({ surveyType: "client", completedAt: null });
     inv.expiresAt = new Date(Date.now() - 1000);
     await inv.save();
-    assert.equal((await respond("employee", { inviteToken: token })).status, 410);
+    assert.equal((await respond("client", { inviteToken: other, email: "chris.client@example.org" })).status, 410);
   });
 });
 
@@ -186,7 +197,9 @@ describe("admin privacy", () => {
     const responses = await t.api("GET", "/api/survey/admin/responses?type=client", { token: hr });
     assert.equal(responses.status, 200);
     assert.ok(responses.data.items.length > 0);
-    assert.ok(responses.data.items.every((r) => r.email === "rob***@example.org"), JSON.stringify(responses.data.items.map((r) => r.email)));
+    assert.ok(responses.data.items.every((r) => /^[a-z0-9.]{1,3}\*\*\*@example\.org$/.test(r.email)), JSON.stringify(responses.data.items.map((r) => r.email)));
+    assert.ok(responses.data.items.some((r) => r.email === "rob***@example.org"));
+    assert.ok(!JSON.stringify(responses.data).includes("robin.example@example.org"));
     const recipients = await t.api("GET", "/api/survey/admin/recipients?audience=client", { token: hr });
     assert.deepEqual(recipients.data.items.map((r) => r.email).sort(), ["cas***@example.org", "chr***@example.org"]);
     assert.ok(!JSON.stringify(recipients.data).includes("casey.client@example.org"));
@@ -194,16 +207,18 @@ describe("admin privacy", () => {
 });
 
 describe("main-domain URLs (/survey and /admin on one domain)", () => {
-  test("invitation and preview links use <domain>/survey/<type>", async () => {
-    for (const surveyType of ["employee", "client"]) {
-      const res = await t.api("POST", "/api/survey/admin/campaigns/preview-email", { token: hr, body: { surveyType } });
-      assert.equal(res.status, 200);
-      assert.ok(res.data.html.includes(`https://site.test/survey/${surveyType}?invite=PREVIEW`), surveyType);
-    }
+  test("client links use <domain>/survey/client; employee links use the employee portal", async () => {
+    const cli = await t.api("POST", "/api/survey/admin/campaigns/preview-email", { token: hr, body: { surveyType: "client" } });
+    assert.ok(cli.data.html.includes("https://site.test/survey/client?invite=PREVIEW"));
+    const emp = await t.api("POST", "/api/survey/admin/campaigns/preview-email", { token: hr, body: { surveyType: "employee" } });
+    assert.ok(emp.data.html.includes("https://employee.site.test/survey"));
+    assert.ok(!emp.data.html.includes("site.test/survey/employee"));
     const system = await t.api("GET", "/api/survey/admin/system", { token: hr });
     assert.equal(system.data.publicUrl, "https://site.test/survey");
     assert.ok(memoryOutbox.length > 0);
-    for (const m of memoryOutbox) assert.match(m.text, /https:\/\/site\.test\/survey\/(employee|client)\?invite=[A-Za-z0-9_-]+/);
+    for (const m of memoryOutbox) {
+      assert.ok(/https:\/\/site\.test\/survey\/client\?invite=[A-Za-z0-9_-]+/.test(m.text) || m.text.includes("https://employee.site.test/survey"), m.text);
+    }
   });
 
   test("CORS: the main domain may call the API; the old survey subdomain and other sites may not", async () => {

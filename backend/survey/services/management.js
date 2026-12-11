@@ -7,7 +7,7 @@
 //   survey's recipient list (Recipients page), never unsubscribed/bounced/complained ones.
 // - "Send survey link": the public survey URL emailed to one address (LinkDelivery).
 
-import { config } from "../config.js";
+import { config, employeeSurveyUrl } from "../config.js";
 import { Campaign, CampaignRun, LinkDelivery, Recipient, Response, Survey } from "../models/index.js";
 import { emailIndex, encrypt, normaliseEmail } from "../lib/crypto.js";
 import { maskEmail } from "../lib/mask.js";
@@ -19,7 +19,9 @@ import { isSuppressed, unsubscribeUrl } from "./suppression.js";
 
 const DAY_MS = 86_400_000;
 
-export const publicSurveyUrl = (type) => `${config.publicUrl}/${type}`;
+// The address people use to answer each survey: clients the main website's /survey page,
+// employees the employee portal's /survey page (Google sign-in).
+export const publicSurveyUrl = (type) => (type === "employee" ? employeeSurveyUrl() || "" : `${config.publicUrl}`);
 
 export async function automationStatus(type) {
   const c = await Campaign.findOne({ managedFor: type }).lean();
@@ -101,6 +103,9 @@ export async function sendSurveyLink(type, { email, name = "" }, admin) {
     }
   }
 
+  const link = publicSurveyUrl(type);
+  if (!link) throw badRequest("Employee survey links point to the employee portal, which isn't configured yet (EMPLOYEE_PORTAL_URL).");
+
   const delivery = await LinkDelivery.create({
     surveyType: type,
     name: String(name || "").trim().slice(0, 120),
@@ -109,7 +114,6 @@ export async function sendSurveyLink(type, { email, name = "" }, admin) {
     emailMasked: maskEmail(address),
     createdBy: admin?._id,
   });
-  const link = publicSurveyUrl(type);
   const mail = invitationEmail({ surveyType: type, name: delivery.name, link, personal: false, unsubscribeUrl: unsubscribeUrl(type, emailHash) });
   try {
     const result = await sendEmail({

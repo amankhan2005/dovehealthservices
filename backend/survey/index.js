@@ -53,9 +53,9 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
   router.use("/webhooks", express.raw({ type: "*/*", limit: "256kb" }), webhookRoutes);
   router.use("/public", express.json({ limit: "64kb" }), publicRoutes);
   router.use("/auth", requireNetlifyProxy, originGuard(isAllowedOrigin), express.json({ limit: "8kb" }), authRoutes);
-  // Employee area of the main website (/employee, Google sign-in): its own sessions,
+  // Employee portal (employee.dovehealthservices.com, Google sign-in): its own sessions,
   // CSRF and origin rule; through the signed proxy only, like sign-in and the dashboard.
-  router.use("/employee", requireNetlifyProxy, employeeOriginGuard(isAllowedOrigin), express.json({ limit: "64kb" }), employeeRoutes);
+  router.use("/employee", requireNetlifyProxy, employeeOriginGuard, express.json({ limit: "64kb" }), employeeRoutes);
 
   const admin = express.Router();
   admin.use(requireNetlifyProxy, adminLimiter, originGuard(isAllowedOrigin), express.json({ limit: "2mb" }), requireAdmin, requirePasswordCurrent, requireTwoFactorSetup);

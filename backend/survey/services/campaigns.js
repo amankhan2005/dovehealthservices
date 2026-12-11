@@ -13,7 +13,7 @@
 import os from "node:os";
 import crypto from "node:crypto";
 import mongoose from "mongoose";
-import { config } from "../config.js";
+import { config, employeeSurveyUrl } from "../config.js";
 import { Campaign, CampaignRun, Invitation, Recipient } from "../models/index.js";
 import { decrypt, encrypt, hashToken, newToken } from "../lib/crypto.js";
 import { conflict, badRequest } from "../lib/http.js";
@@ -37,7 +37,16 @@ function emailFingerprint({ subject, html }) {
   return crypto.createHash("sha256").update(`${subject}\n${html}`).digest("hex").slice(0, 16);
 }
 
+// Where an invitation sends people. Clients: their personal public link. Employees: the
+// employee portal's survey page (Google sign-in; the person's identity comes from that
+// sign-in, so no token is put in the link). Employees are never sent to the public
+// /survey page: without a configured portal the send fails (and is retried later).
 export function surveyLink(surveyType, token) {
+  if (surveyType === "employee") {
+    const url = employeeSurveyUrl();
+    if (!url) throw new Error("Employee survey emails need the employee portal (EMPLOYEE_PORTAL_URL) to be configured.");
+    return url;
+  }
   return `${config.publicUrl}/${surveyType}?invite=${encodeURIComponent(token)}`;
 }
 

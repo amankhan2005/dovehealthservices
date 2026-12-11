@@ -133,7 +133,7 @@ function SurveyCard({ form, timeZone }) {
       </dl>
 
       {form.status === "available" ? (
-        <Link to={`/employee/surveys/${form.key}`} className="dh-btn dh-btn--primary">
+        <Link to={form.key === "employee-feedback" ? "/survey" : `/survey/${form.key}`} className="dh-btn dh-btn--primary">
           {form.lastSubmittedAt ? "Submit again" : "Start survey"}
           <ArrowIcon />
         </Link>
@@ -146,7 +146,7 @@ function SurveyCard({ form, timeZone }) {
   );
 }
 
-/** "Your surveys" on the Employee page: the signed-in employee's own surveys and history. */
+/** "Employee Surveys" on the employee portal's dashboard: the signed-in employee's own surveys and history. */
 export default function EmployeeSurveys({ onSessionEnded }) {
   const [state, setState] = useState({ loading: true, error: null, forms: [], history: [], timeZone: null });
 
@@ -170,7 +170,7 @@ export default function EmployeeSurveys({ onSessionEnded }) {
       <style>{CSS}</style>
       <div className="dh-container">
         <div className="dh-grid emp-surveys-head">
-          <h2 id="emp-surveys-title" className="dh-h2 dh-col-5">Your surveys</h2>
+          <h2 id="emp-surveys-title" className="dh-h2 dh-col-5">Employee Surveys</h2>
           <p className="dh-lead dh-col-7">
             Staff surveys open right here. Each one can be submitted on its own schedule, and only you and
             authorised Dove Health administrators can see your submissions.

@@ -1,10 +1,12 @@
-// Public endpoints used by the survey forms. No admin data is reachable here.
+// Public endpoints used by the CLIENT feedback survey (dovehealthservices.com/survey).
+// No admin or employee data is reachable here: the employee survey is answered only in
+// the employee portal (employee.dovehealthservices.com), after Google sign-in.
 
 import express from "express";
 import { z } from "zod";
-import { Invitation, Recipient, Response, Survey, SURVEY_TYPES } from "../models/index.js";
+import { Invitation, Recipient, Response, Survey } from "../models/index.js";
 import { ah, badRequest, HttpError, notFound, parse } from "../lib/http.js";
-import { config } from "../config.js";
+import { config, employeeSurveyUrl } from "../config.js";
 import { decrypt, emailIndex, hashToken } from "../lib/crypto.js";
 import { publicReadLimiter, submitLimiter } from "../middleware/rateLimits.js";
 import { activeQuestions, createResponse, publicQuestion, validateAnswers, COMMENT_MAX } from "../services/responses.js";
@@ -12,7 +14,14 @@ import { suppress, verifyUnsubscribeToken } from "../services/suppression.js";
 
 const router = express.Router();
 
-const typeParam = z.enum(SURVEY_TYPES);
+// Only the client survey is public. "employee" is not accepted (404, like any unknown survey).
+const PUBLIC_TYPES = ["client"];
+const typeParam = z.enum(PUBLIC_TYPES);
+const publicType = (value) => {
+  const r = typeParam.safeParse(value);
+  if (!r.success) throw notFound("Not found.");
+  return r.data;
+};
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{40,60}$/, "Invalid invitation link.");
 
 async function loadInvitation(token) {
@@ -35,7 +44,7 @@ router.get(
   "/surveys/:type",
   publicReadLimiter,
   ah(async (req, res) => {
-    const type = parse(typeParam, req.params.type);
+    const type = publicType(req.params.type);
     const survey = await Survey.findOne({ type }).lean();
     if (!survey || !survey.active) throw inactive();
     const questions = await activeQuestions(type);
@@ -64,8 +73,12 @@ router.get(
   publicReadLimiter,
   ah(async (req, res) => {
     const inv = await loadInvitation(req.params.token);
-    const state = invitationState(inv);
     res.set("Cache-Control", "no-store");
+    // Employee invitations no longer open a public form: employees sign in to the portal.
+    if (inv && !PUBLIC_TYPES.includes(inv.surveyType)) {
+      return res.json({ ok: true, status: "employee_portal", surveyType: inv.surveyType, portalUrl: employeeSurveyUrl() || null });
+    }
+    const state = invitationState(inv);
     if (state !== "valid") return res.json({ ok: true, status: state, surveyType: inv?.surveyType || null });
 
     const recipient = await Recipient.findById(inv.recipient).select("+emailEnc name").lean();
@@ -100,7 +113,7 @@ router.post(
   "/surveys/:type/responses",
   submitLimiter,
   ah(async (req, res) => {
-    const type = parse(typeParam, req.params.type);
+    const type = publicType(req.params.type);
     const body = parse(submissionSchema, req.body || {});
 
     if (body.website) {

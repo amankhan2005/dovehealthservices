@@ -11,9 +11,9 @@
 
 import crypto from "node:crypto";
 import { config } from "../config.js";
-import { EmployeeAccount, EmployeeForm, EmployeeFormState, EmployeeSubmission, Response, Survey } from "../models/index.js";
+import { EmployeeAccount, EmployeeForm, EmployeeFormState, EmployeeSubmission, Invitation, Recipient, Response, Survey } from "../models/index.js";
 import { HttpError } from "../lib/http.js";
-import { decrypt } from "../lib/crypto.js";
+import { decrypt, emailIndex } from "../lib/crypto.js";
 import { localDate, startOfDayPlus } from "../lib/zonedTime.js";
 import { activeQuestions, createResponse, publicQuestion, validateAnswers } from "./responses.js";
 
@@ -46,8 +46,10 @@ export async function ensureEmployeeForms() {
 
 // ---------------------------------------------------------------- status
 
+// A form is open only while BOTH its own switch (Employee area → Forms) and its survey's
+// switch (Surveys page; surveyActive) are on.
 function windowState(form, now) {
-  if (!form.active) return "inactive";
+  if (!form.active || form.surveyActive === false) return "inactive";
   if (form.opensAt && now < form.opensAt) return "not_open";
   if (form.closesAt && now >= form.closesAt) return "closed";
   return "open";
@@ -98,12 +100,21 @@ export function publicForm(form) {
 
 // ---------------------------------------------------------------- employee views
 
+// Adds each form's survey on/off state (Survey.active of its question set).
+export async function withSurveyState(forms) {
+  const sets = [...new Set(forms.map((f) => f.questionSet))];
+  const surveys = await Survey.find({ type: { $in: sets } }).select("type active").lean();
+  const active = new Map(surveys.map((x) => [x.type, !!x.active]));
+  return forms.map((f) => ({ ...f, surveyActive: active.get(f.questionSet) ?? false }));
+}
+
 export async function formsForEmployee(employeeId) {
   const now = clock.now();
-  const [forms, states] = await Promise.all([
+  const [rawForms, states] = await Promise.all([
     EmployeeForm.find({}).sort({ order: 1, name: 1 }).lean(),
     EmployeeFormState.find({ employee: employeeId }).lean(),
   ]);
+  const forms = await withSurveyState(rawForms);
   const byKey = new Map(states.map((s) => [s.formKey, s]));
   // Switched-off forms are hidden unless this employee has submitted them (history).
   return forms
@@ -118,7 +129,14 @@ export async function historyForEmployee(employeeId, limit = 50) {
 
 export async function loadForm(key) {
   if (typeof key !== "string" || !/^[a-z0-9][a-z0-9-]{1,48}$/.test(key)) return null;
-  return EmployeeForm.findOne({ key }).lean();
+  const form = await EmployeeForm.findOne({ key }).lean();
+  return form ? (await withSurveyState([form]))[0] : null;
+}
+
+// The survey an employee lands on at /survey: the first open form (by order).
+export async function defaultFormKey() {
+  const forms = await withSurveyState(await EmployeeForm.find({}).sort({ order: 1, name: 1 }).lean());
+  return (forms.find((f) => f.active && f.surveyActive) || forms[0])?.key || null;
 }
 
 export async function formDefinition(form) {
@@ -220,10 +238,28 @@ export async function submitForm({ employee, form, answers: rawAnswers, comment 
       submittedAt: now,
     });
     await EmployeeFormState.updateOne({ employee: employee._id, formKey: form.key, claimId: c.claimId }, { $set: { claimId: null } });
+    await completeEmployeeInvitations({ surveyType: form.questionSet, email, response: response._id, at: now });
     const after = formStatus(form, { lastSubmittedAt: now, submissionCount: 1 }, now);
     return { submission, response, status: after, thankYouMessage: survey.thankYouMessage || "" };
   } catch (err) {
     await release(employee._id, form, c).catch(() => {});
     throw err;
+  }
+}
+
+// Invitation emails to employees link to the portal (no personal token), so a portal
+// submission completes that employee's open invitations for the same survey, keeping
+// campaign figures right. Matched on the verified email's keyed hash.
+async function completeEmployeeInvitations({ surveyType, email, response, at }) {
+  try {
+    const recipient = await Recipient.findOne({ audience: surveyType, emailHash: emailIndex(email) }).select("_id").lean();
+    if (!recipient) return;
+    await Invitation.updateMany(
+      { recipient: recipient._id, surveyType, completedAt: null, status: { $ne: "cancelled" } },
+      { $set: { completedAt: at, response } }
+    );
+    await Recipient.updateOne({ _id: recipient._id }, { $set: { lastCompletedAt: at } });
+  } catch (err) {
+    console.error("[survey] could not update employee invitations:", err.message);
   }
 }

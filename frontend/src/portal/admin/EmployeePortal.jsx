@@ -36,7 +36,7 @@ function SetupStatus({ data }) {
       <Notice tone="success" icon={CheckCircle2} className="mb-6">
         <p className="font-semibold">Employee sign-in is on.</p>
         <p className="mt-1">
-          Staff sign in on the website's Employee page, <span className="font-semibold">{c.portalUrl}</span>, with a Google account on {c.allowedDomains.map((d) => `@${d}`).join(", ")}
+          Staff sign in at the employee portal, <span className="font-semibold">{c.portalUrl}</span>, with a Google account on {c.allowedDomains.map((d) => `@${d}`).join(", ")}
           {c.requireWorkspace ? " managed by your Google Workspace" : ""}. Cool-downs end at midnight ({c.timeZone}).
         </p>
       </Notice>
@@ -202,6 +202,9 @@ function Forms({ canManage }) {
               label={f.active ? "Open to employees" : "Switched off"}
               description={f.active ? "Shown on every employee's dashboard." : "Hidden from employees; nothing is deleted."}
             />
+            {f.surveyActive === false && (
+              <Badge tone="warn">Survey switched off on the Surveys page — employees can't open it</Badge>
+            )}
             <p className="text-[12.5px] text-muted">
               Questions: {f.questionSet === "employee" ? "Employee survey" : f.questionSet}
               {f.stats.lastSubmittedAt ? ` · last ${fmtDate(f.stats.lastSubmittedAt)}` : ""}
@@ -244,7 +247,7 @@ function SubmissionDrawer({ id, onClose }) {
           <div className="rounded-xl border border-line p-4">
             <p className="text-[12px] font-semibold uppercase tracking-[0.06em] text-muted">Verified employee</p>
             <p className="mt-1 text-[15px] font-semibold text-ink">{s.employee?.name || "—"}</p>
-            <p className="text-[13.5px] text-muted">{s.employee?.email}</p>
+            <p className="break-all text-[13.5px] text-ink-2">{s.employee?.email}</p>
             <p className="mt-2 inline-flex items-center gap-1 text-[12px] text-success">
               <ShieldCheck className="size-3.5" /> Signed in with Google; opening this was recorded in the audit log
             </p>
@@ -285,7 +288,7 @@ function Submissions({ forms }) {
   return (
     <Panel
       title="Submissions"
-      subtitle="Every Employee page submission, linked to the employee's verified Google account. Earlier cycles are always kept."
+      subtitle="Every employee portal submission, linked to the employee's verified Google account. Earlier cycles are always kept. Responses sent before the portal (public link) are on the Employee feedback page."
       actions={
         <select aria-label="Filter by form" className="input h-9 min-h-9 w-auto py-1 text-[13.5px]" value={form} onChange={(e) => { setForm(e.target.value); setPage(1); }}>
           <option value="">All forms</option>
@@ -298,7 +301,7 @@ function Submissions({ forms }) {
     >
       {loading && <LoadingBlock rows={5} />}
       {error && <div className="p-5"><ErrorState error={error} onRetry={reload} /></div>}
-      {data && data.items.length === 0 && <EmptyState title="No submissions yet">Submissions appear here as employees complete surveys on the Employee page.</EmptyState>}
+      {data && data.items.length === 0 && <EmptyState title="No submissions yet">Submissions appear here as employees complete surveys in the employee portal.</EmptyState>}
       {data && data.items.length > 0 && (
         <>
           <div className="overflow-x-auto">
@@ -490,7 +493,7 @@ function Employees({ canManage, canReveal }) {
       >
         <p className="text-[14px] text-muted">
           {access?.active
-            ? "They're signed out straight away and can't sign in to the Employee page. Their past submissions are kept."
+            ? "They're signed out straight away and can't sign in to the employee portal. Their past submissions are kept."
             : "They'll be able to sign in with their company Google account again."}
         </p>
       </Modal>
@@ -510,13 +513,13 @@ export default function EmployeePortal() {
   return (
     <div>
       <PageHeader
-        eyebrow="Employee area"
-        title="Employee area"
-        description="Surveys on the website's Employee page, for staff signed in with their company Google account. Each survey has its own submission rule."
+        eyebrow="Employee portal"
+        title="Employee portal"
+        description="employee.dovehealthservices.com — staff sign in with their company Google account to see their forms and surveys. Each survey has its own submission rule."
         actions={
           overview.data?.config.enabled && (
             <a href={overview.data.config.portalUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary">
-              Open Employee page <ExternalLink className="size-4" />
+              Open employee portal <ExternalLink className="size-4" />
             </a>
           )
         }
@@ -540,7 +543,7 @@ export default function EmployeePortal() {
         </dl>
       )}
 
-      <div role="tablist" aria-label="Employee area sections" className="mb-5 inline-flex rounded-xl border border-line bg-white p-1">
+      <div role="tablist" aria-label="Employee portal sections" className="mb-5 inline-flex rounded-xl border border-line bg-white p-1">
         {TABS.map(([key, label]) => (
           <button
             key={key}

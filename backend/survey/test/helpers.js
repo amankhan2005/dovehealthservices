@@ -20,6 +20,9 @@ process.env.ADMIN_USER = "site-admin-test";
 process.env.ADMIN_PASS = "site-admin-pass-test-123";
 process.env.ADMIN_EMAIL = "admin@test.invalid";
 process.env.RECEIVER_EMAIL = "receiver@test.invalid";
+// Employee survey links (invitations, "Send survey link") point to the employee portal.
+// A test file can set its own value (or "") before importing this module.
+process.env.EMPLOYEE_PORTAL_URL ??= "https://employee.site.test";
 
 // The Super Admin signs in with these (ADMIN_EMAIL / ADMIN_PASS above): no seeded account.
 export const ADMIN = { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASS };
@@ -94,5 +97,48 @@ export async function startTestServer() {
 
   const signInAdmin = (opts) => signIn(ADMIN.email, ADMIN.password, opts);
 
-  return { base, api, signIn, signInAdmin, close, mongoUri: mongo.getUri() };
+  // Surveys as a respondent sees them. The client survey is public (its API is used as
+  // is). The employee survey is no longer public — employees answer it in the employee
+  // portal after Google sign-in — so tests about questions, analytics, exports and
+  // campaigns read and store employee responses through the same services the API uses,
+  // the way earlier (pre-portal) employee responses were stored.
+  async function getSurvey(type) {
+    if (type !== "employee") return api("GET", `/api/survey/public/surveys/${type}`);
+    const { Survey } = await import("../models/index.js");
+    const { activeQuestions, publicQuestion, COMMENT_MAX } = await import("../services/responses.js");
+    const survey = await Survey.findOne({ type }).lean();
+    const questions = await activeQuestions(type);
+    return {
+      status: 200,
+      data: {
+        ok: true,
+        survey: { type, title: survey.title, intro: survey.intro, privacyNotice: survey.privacyNotice, sensitiveConcernsNotice: survey.sensitiveConcernsNotice, thankYouMessage: survey.thankYouMessage, commentMaxLength: COMMENT_MAX },
+        questions: questions.map((q) => publicQuestion(q, survey)),
+      },
+    };
+  }
+
+  async function submitSurvey(type, body = {}) {
+    if (type !== "employee") return api("POST", `/api/survey/public/surveys/${type}/responses`, { body });
+    const { Invitation, Recipient } = await import("../models/index.js");
+    const { activeQuestions, createResponse, validateAnswers } = await import("../services/responses.js");
+    const { hashToken } = await import("../lib/crypto.js");
+    const errors = {};
+    if (typeof body.name !== "string" || body.name.trim().length < 2) errors.name = "Please enter your full name.";
+    if (typeof body.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.email.trim())) errors.email = "Please enter a valid email address.";
+    if (body.consent !== true) errors.consent = "Please confirm you have read the privacy notice.";
+    const { answers, errors: answerErrors } = validateAnswers(await activeQuestions(type), body.answers || {});
+    if (Object.keys(answerErrors).length) errors.answers = answerErrors;
+    if (Object.keys(errors).length) return { status: 400, data: { ok: false, errors } };
+    const invitation = body.inviteToken ? await Invitation.findOne({ tokenHash: hashToken(body.inviteToken) }) : null;
+    const response = await createResponse({ surveyType: type, answers, comment: body.comment || "", name: body.name, email: body.email, invitation });
+    if (invitation) {
+      const now = new Date();
+      await Invitation.updateOne({ _id: invitation._id, completedAt: null }, { $set: { completedAt: now, response: response._id, openedAt: invitation.openedAt || now } });
+      await Recipient.updateOne({ _id: invitation.recipient }, { $set: { lastCompletedAt: now } });
+    }
+    return { status: 201, data: { ok: true, id: String(response._id) } };
+  }
+
+  return { base, api, signIn, signInAdmin, getSurvey, submitSurvey, close, mongoUri: mongo.getUri() };
 }

@@ -1,9 +1,13 @@
-# One Netlify site, one domain, one Vite project (this folder):
-#   /            main Dove Health website          → index.html  (src/)
-#                (/employee: staff area, Google sign-in, part of the main website)
-#   /feedback    public client feedback (no login) ┐
-#   /survey/*    public survey portal              │ portal.html (src/portal/)
-#   /admin/*     Super Admin dashboard             ┘
+# One Netlify site, one Vite project (this folder), two domains:
+#   dovehealthservices.com
+#     /            main Dove Health website            → index.html  (src/)
+#     /survey      public CLIENT feedback (no login)   ┐ portal.html (src/portal/)
+#     /admin/*     Super Admin dashboard               ┘
+#     /employee    → https://employee.dovehealthservices.com (moved)
+#   employee.dovehealthservices.com   (a domain alias of THIS site, same deploy)
+#     /            employee portal: Google sign-in, dashboard, QR forms ┐ index.html; src/main.jsx
+#     /survey      employee survey (signed-in employees only)           ┘ picks src/employee/ by host
+#     /admin, /feedback → the main domain
 #
 # Netlify site settings: Base directory = frontend, Publish directory = frontend/dist.
 # VITE_API_URL (the Render API origin) is used by the main website. The portal calls
@@ -19,7 +23,61 @@
 # exist (e.g. /assets/*.js, /favicon.ico) are always served as-is.
 # ---------------------------------------------------------------------------
 
-# Survey portal and Super Admin dashboard → portal.html (client-side routing inside).
+# Employee subdomain first (the first matching rule wins). Its /survey is the EMPLOYEE
+# survey inside the employee portal (index.html), never the public client survey; the
+# dashboard and the client feedback page stay on the main domain. Every other employee
+# address falls through to the website rules below, whose catch-all serves index.html
+# (src/main.jsx then renders the employee portal for this host). /api/survey/* reaches
+# the API through the same signed proxy rule as the main domain.
+[[redirects]]
+  from = "https://employee.dovehealthservices.com/survey"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "https://employee.dovehealthservices.com/survey/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "https://employee.dovehealthservices.com/admin"
+  to = "https://dovehealthservices.com/admin"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://employee.dovehealthservices.com/admin/*"
+  to = "https://dovehealthservices.com/admin/:splat"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://employee.dovehealthservices.com/feedback"
+  to = "https://dovehealthservices.com/survey"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "https://employee.dovehealthservices.com/employee"
+  to = "/"
+  status = 302
+  force = true
+
+# The main website's former Employee page → the employee portal.
+[[redirects]]
+  from = "/employee"
+  to = "https://employee.dovehealthservices.com/"
+  status = 301
+  force = true
+
+[[redirects]]
+  from = "/employee/*"
+  to = "https://employee.dovehealthservices.com/"
+  status = 301
+  force = true
+
+# Public client feedback (/survey) and the Super Admin dashboard → portal.html.
+# (/survey/employee no longer exists: the portal answers "not found".)
 [[redirects]]
   from = "/survey"
   to = "/portal.html"
@@ -30,16 +88,12 @@
   to = "/portal.html"
   status = 200
 
-# Public client feedback (anyone, no sign-in).
+# Earlier address of the public client feedback survey.
 [[redirects]]
   from = "/feedback"
-  to = "/portal.html"
-  status = 200
-
-[[redirects]]
-  from = "/feedback/*"
-  to = "/portal.html"
-  status = 200
+  to = "/survey"
+  status = 301
+  force = true
 
 [[redirects]]
   from = "/admin"
@@ -57,8 +111,10 @@
   to = "/index.html"
   status = 404
 
-# Survey/dashboard API → Render, on this same origin. The Super Admin session is an
-# HttpOnly, Secure, SameSite=Strict cookie that therefore belongs to dovehealthservices.com
+# Survey/dashboard/employee API → Render, on the visitor's own origin (main domain or the
+# employee subdomain). The Super Admin session is an HttpOnly, Secure, SameSite=Strict
+# cookie that therefore belongs to dovehealthservices.com, and the employee session one
+# that belongs to employee.dovehealthservices.com
 # (a cookie set by *.onrender.com would be a blocked third-party cookie). "signed" makes
 # Netlify add an X-Nf-Sign JWS (HS256, secret in the SURVEY_PROXY_SECRET environment
 # variable) that the API verifies; only signed requests may use sign-in and the dashboard,
@@ -93,15 +149,22 @@
 # components render their own <style> blocks. Scripts stay 'self' only.
 # ---------------------------------------------------------------------------
 
+# Frame and type protection for every page of both domains (this also covers the
+# employee portal's home page, which is served at "/"). An enforced CSP containing ONLY
+# frame-ancestors: it blocks other sites from framing a page and restricts nothing else.
+# Where a path has its own CSP (/survey, /admin) both policies apply (strictest wins).
 [[headers]]
   for = "/*"
   [headers.values]
+    Content-Security-Policy = "frame-ancestors 'self'"
+    X-Content-Type-Options = "nosniff"
     Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://dovehealthservices.onrender.com; connect-src 'self' https://dovehealthservices.onrender.com; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; manifest-src 'self'; worker-src 'self'; report-uri https://dovehealthservices.onrender.com/api/csp-report"
 
 # ---------------------------------------------------------------------------
-# Headers for the survey portal and dashboard only (the main website's headers
-# are unchanged). Listed for both the public paths and /portal.html so they
-# apply however the rewrite is matched.
+# Strict headers for the survey portal and dashboard. Listed for both the public paths
+# and /portal.html so they apply however the rewrite is matched. Header rules match
+# paths on every domain: on the employee subdomain the /survey rules also give the
+# employee survey page this strict CSP (it only needs 'self' and Google Fonts).
 # connect-src 'self': the portal only talks to /api/survey on this domain (proxied above).
 # HSTS is left to Netlify's default for the domain.
 # ---------------------------------------------------------------------------
@@ -122,34 +185,6 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     # Invitation links carry a personal token: never send it to other sites.
-    Referrer-Policy = "no-referrer"
-    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
-    X-Robots-Tag = "noindex, nofollow"
-    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-
-# Main website's Employee page (staff only after Google sign-in): never framed, cached
-# or indexed. Its content-security policy is the main website's (report-only) above.
-[[headers]]
-  for = "/employee"
-  [headers.values]
-    X-Frame-Options = "DENY"
-    Cache-Control = "no-store"
-    X-Robots-Tag = "noindex, nofollow"
-    Referrer-Policy = "same-origin"
-
-[[headers]]
-  for = "/employee/*"
-  [headers.values]
-    X-Frame-Options = "DENY"
-    Cache-Control = "no-store"
-    X-Robots-Tag = "noindex, nofollow"
-    Referrer-Policy = "same-origin"
-
-[[headers]]
-  for = "/feedback"
-  [headers.values]
-    X-Content-Type-Options = "nosniff"
-    X-Frame-Options = "DENY"
     Referrer-Policy = "no-referrer"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
     X-Robots-Tag = "noindex, nofollow"

@@ -1,13 +1,13 @@
-// Employee area API for the main website's /employee page (mounted at
-// /api/survey/employee, reached through the website's signed Netlify proxy, so the
-// session is a first-party cookie on dovehealthservices.com). Google sign-in only;
-// every other endpoint needs an employee session and shows the signed-in employee
-// their OWN surveys and history only.
+// Employee portal API (employee.dovehealthservices.com; mounted at /api/survey/employee
+// and reached through that domain's signed Netlify proxy, so the session is a
+// first-party cookie on the employee subdomain only). Google sign-in only; every other
+// endpoint needs an employee session and shows the signed-in employee their OWN
+// surveys and history only. Identity always comes from the server-side session.
 
 import express from "express";
 import { z } from "zod";
 import { config, employeePortalProblems } from "../config.js";
-import { EmployeeAccount, EmployeeSession } from "../models/index.js";
+import { EmployeeAccount } from "../models/index.js";
 import { ah, cleanText, notFound, parse } from "../lib/http.js";
 import { decrypt, emailIndex, encrypt, safeEqual } from "../lib/crypto.js";
 import { maskEmail } from "../lib/mask.js";
@@ -15,27 +15,28 @@ import { checkCompanyIdentity } from "../lib/employeeIdentity.js";
 import { exchangeCode, newAuthRequest, OidcError } from "../lib/googleOidc.js";
 import {
   clearEmployeeSessionCookie,
+  currentEmployeeSession,
   employeeCsrfToken,
+  employeeCsrfValid,
   requireEmployee,
+  revokeEmployeeSessionFromRequest,
   setOAuthCookie,
   startEmployeeSession,
   takeOAuthCookie,
 } from "../middleware/employeeAuth.js";
 import { employeeAuthLimiter, publicReadLimiter, submitLimiter } from "../middleware/rateLimits.js";
 import { audit } from "../services/audit.js";
-import { formForEmployee, formsForEmployee, historyForEmployee, loadForm, submitForm } from "../services/employeeForms.js";
+import { defaultFormKey, formForEmployee, formsForEmployee, historyForEmployee, loadForm, submitForm } from "../services/employeeForms.js";
 import { COMMENT_MAX } from "../services/responses.js";
 import { EMPLOYEE_FORMS } from "../../config/employeeForms.js";
 
 const router = express.Router();
 const enabled = () => employeePortalProblems().length === 0;
-// The existing Employee page on the main website.
-const PORTAL_PATH = "/employee";
-
-// Absolute URLs on the configured portal only (never built from request data).
-const portalUrl = (path = "") => `${config.employee.portalUrl}${PORTAL_PATH}${path}`;
-// Sign-in problems go back to the Employee page, which shows the message.
-const toLogin = (res, error) => res.redirect(303, portalUrl(`?error=${encodeURIComponent(error)}`));
+// Absolute URLs on the configured portal only (never built from request data). The
+// portal's home page (dashboard, or sign-in when signed out) is its root.
+const portalUrl = (path = "/") => `${config.employee.portalUrl}${path}`;
+// Sign-in problems go back to the portal's sign-in page, which shows the message.
+const toLogin = (res, error) => res.redirect(303, portalUrl(`/?error=${encodeURIComponent(error)}`));
 
 // Audit entries for employee actions name the employee by masked address only.
 const asEmployee = (employee) => ({ _id: null, email: `employee:${employee.emailMasked}` });
@@ -44,10 +45,31 @@ router.get("/config", publicReadLimiter, (req, res) => {
   res.json({ ok: true, enabled: enabled(), workspaceRequired: config.employee.requireWorkspace });
 });
 
+// Sign-out always works and always clears the cookie, even when the session has already
+// ended (expired, revoked, or the portal switched off), so the browser never keeps a
+// stale session cookie. A live session needs its CSRF token to be ended.
+router.post(
+  "/auth/logout",
+  ah(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const session = await currentEmployeeSession(req);
+    if (session && !employeeCsrfValid(req, session)) {
+      return res.status(403).json({ ok: false, code: "CSRF_REJECTED", message: "This request was blocked. Please reload the page and try again." });
+    }
+    await revokeEmployeeSessionFromRequest(req);
+    clearEmployeeSessionCookie(res);
+    if (session) {
+      const employee = await EmployeeAccount.findById(session.employee).lean();
+      if (employee) await audit(req, "employee.logout", { actor: asEmployee(employee), targetType: "employee", targetId: employee._id });
+    }
+    res.json({ ok: true, signedOut: true });
+  })
+);
+
 // Every other endpoint is closed until the portal is configured.
 router.use((req, res, next) => {
   if (enabled()) return next();
-  if (req.path.startsWith("/auth/google/")) return res.redirect(303, `${PORTAL_PATH}?error=unavailable`);
+  if (req.path.startsWith("/auth/google/")) return res.redirect(303, "/?error=unavailable");
   return res.status(503).json({ ok: false, code: "EMPLOYEE_PORTAL_DISABLED", message: "The employee portal isn't available yet." });
 });
 
@@ -119,6 +141,9 @@ router.get(
       return toLogin(res, "disabled");
     }
 
+    // Session fixation: whatever session the browser presented is ended; a new session
+    // id is issued only now, after Google has verified the person.
+    await revokeEmployeeSessionFromRequest(req);
     await startEmployeeSession(employee, req, res);
     await audit(req, "employee.login", { actor: asEmployee(employee), targetType: "employee", targetId: employee._id });
     return res.redirect(303, portalUrl());
@@ -141,17 +166,6 @@ router.get(
   })
 );
 
-router.post(
-  "/auth/logout",
-  requireEmployee,
-  ah(async (req, res) => {
-    await EmployeeSession.updateOne({ _id: req.employeeSession._id }, { $set: { revokedAt: new Date() } });
-    clearEmployeeSessionCookie(res);
-    await audit(req, "employee.logout", { actor: asEmployee(req.employee), targetType: "employee", targetId: req.employee._id });
-    res.json({ ok: true });
-  })
-);
-
 // ---------------------------------------------------------------- forms
 
 // Staff documents shown with QR codes on the Employee page (external links). Previously
@@ -168,8 +182,9 @@ router.get(
   "/forms",
   requireEmployee,
   ah(async (req, res) => {
-    const [forms, history] = await Promise.all([formsForEmployee(req.employee._id), historyForEmployee(req.employee._id)]);
-    res.json({ ok: true, timeZone: config.employee.timeZone, forms, history });
+    const [forms, history, defaultForm] = await Promise.all([formsForEmployee(req.employee._id), historyForEmployee(req.employee._id), defaultFormKey()]);
+    // defaultForm: the survey opened at the portal's /survey address.
+    res.json({ ok: true, timeZone: config.employee.timeZone, forms, history, defaultForm });
   })
 );
 

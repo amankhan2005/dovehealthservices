@@ -2,6 +2,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import { useState, useEffect, useRef } from "react";
 import { ChevronDown, Menu, X, CalendarCheck, Phone } from "lucide-react";
 import logo from "../../assets/brand/dove-health-logo.svg";
+import { EMPLOYEE_PORTAL_URL } from "../../employee/site";
 
 const HEADER_CSS = `
   .dh-header {
@@ -472,9 +473,10 @@ export default function Header() {
             Resources
           </NavLink>
 
-          <NavLink to="/employee" className={navItemClass}>
+          {/* The employee portal is its own site (Google sign-in). */}
+          <a href={EMPLOYEE_PORTAL_URL} className="dh-nav__item">
             Employee
-          </NavLink>
+          </a>
 
         </nav>
 
@@ -582,9 +584,9 @@ export default function Header() {
               Resources
             </NavLink>
 
-            <NavLink to="/employee" className={mobileLinkClass}>
+            <a href={EMPLOYEE_PORTAL_URL} className="dh-mobile__link">
               Employee
-            </NavLink>
+            </a>
 
             <NavLink to="/contact-us" className={mobileLinkClass}>
               Contact

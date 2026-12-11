@@ -1,4 +1,4 @@
-// Employee area sessions (main website /employee). Same protections as the admin dashboard, kept fully
+// Employee portal sessions (employee.dovehealthservices.com). Same protections as the admin dashboard, kept fully
 // separate from it: a different cookie, JWT audience, session store and CSRF key, so an
 // employee session can never reach an admin API and an admin session can never act as
 // an employee.
@@ -6,9 +6,11 @@
 //   session cookie  __Host-dove_employee_session  HttpOnly, Secure, SameSite=Strict, host-only
 //   OAuth cookie    __Host-dove_employee_oauth    HttpOnly, Secure, SameSite=Lax (it must
 //                   come back on Google's top-level redirect), 10 minutes, single use
-//   both cookies are host-only on the website's domain, beside (never shared with) the admin cookie
+//   both cookies are host-only on the employee subdomain; the admin cookie lives on the main domain
+//   session         persistent (Max-Age = EMPLOYEE_SESSION_HOURS) so it survives closing the browser;
+//                   validated on the server on every request; idle limit EMPLOYEE_SESSION_IDLE_MINUTES
 //   CSRF            X-CSRF-Token derived from the session id, on every state-changing request
-//   origin          state-changing requests from a browser must come from the website
+//   origin          state-changing requests from a browser must come from the employee portal
 
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
@@ -100,27 +102,53 @@ function csrfValid(req, session) {
 const signedOut = (res, message = "Please sign in with your Dove Health Google account.") =>
   res.status(401).json({ ok: false, code: "EMPLOYEE_SIGN_IN_REQUIRED", message });
 
+// The live server-side session named by the request's cookie, or null (missing,
+// tampered, expired, idle too long or revoked).
+export async function currentEmployeeSession(req) {
+  const token = readCookie(req, EMPLOYEE_SESSION_COOKIE);
+  if (!token) return null;
+  let payload;
+  try {
+    payload = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"], audience: AUDIENCE, issuer: ISSUER });
+  } catch {
+    return null;
+  }
+  const session = await EmployeeSession.findOne({ tokenId: payload.jti, employee: payload.sub });
+  const now = Date.now();
+  if (
+    !session ||
+    session.revokedAt ||
+    session.expiresAt.getTime() <= now ||
+    now - session.lastSeenAt.getTime() > config.employee.sessionIdleMinutes * 60_000
+  ) {
+    return null;
+  }
+  return session;
+}
+
+// Ends whatever session the browser presents (sign-out; and before a new sign-in, so a
+// session id planted before authentication is never carried into the signed-in state).
+export async function revokeEmployeeSessionFromRequest(req) {
+  const token = readCookie(req, EMPLOYEE_SESSION_COOKIE);
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"], audience: AUDIENCE, issuer: ISSUER, ignoreExpiration: true });
+    const r = await EmployeeSession.findOneAndUpdate({ tokenId: payload.jti, employee: payload.sub, revokedAt: null }, { $set: { revokedAt: new Date() } });
+    return r;
+  } catch {
+    return null;
+  }
+}
+
+export { csrfValid as employeeCsrfValid };
+
 export async function requireEmployee(req, res, next) {
   try {
-    const token = readCookie(req, EMPLOYEE_SESSION_COOKIE);
-    if (!token) return signedOut(res);
-    let payload;
-    try {
-      payload = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"], audience: AUDIENCE, issuer: ISSUER });
-    } catch {
-      return signedOut(res, "Your session has ended. Please sign in again.");
+    const session = await currentEmployeeSession(req);
+    if (!session) {
+      return readCookie(req, EMPLOYEE_SESSION_COOKIE) ? signedOut(res, "Your session has ended. Please sign in again.") : signedOut(res);
     }
-    const session = await EmployeeSession.findOne({ tokenId: payload.jti, employee: payload.sub });
-    const now = Date.now();
-    if (
-      !session ||
-      session.revokedAt ||
-      session.expiresAt.getTime() <= now ||
-      now - session.lastSeenAt.getTime() > config.employee.sessionIdleMinutes * 60_000
-    ) {
-      return signedOut(res, "Your session has ended. Please sign in again.");
-    }
-    const employee = await EmployeeAccount.findById(payload.sub);
+    const employee = await EmployeeAccount.findById(session.employee);
     // The domain list can change: an account outside it no longer has access.
     if (!employee || !employee.active || !config.employee.allowedDomains.includes(employee.domain)) {
       return res.status(403).json({ ok: false, code: "EMPLOYEE_DISABLED", message: "This account doesn't have access to the employee portal." });
@@ -128,7 +156,7 @@ export async function requireEmployee(req, res, next) {
     if (!SAFE_METHODS.has(req.method) && !csrfValid(req, session)) {
       return res.status(403).json({ ok: false, code: "CSRF_REJECTED", message: "This request was blocked. Please reload the page and try again." });
     }
-    if (now - session.lastSeenAt.getTime() > TOUCH_EVERY_MS) {
+    if (Date.now() - session.lastSeenAt.getTime() > TOUCH_EVERY_MS) {
       await EmployeeSession.updateOne({ _id: session._id }, { $set: { lastSeenAt: new Date() } });
     }
     req.employee = employee;
@@ -139,20 +167,18 @@ export async function requireEmployee(req, res, next) {
   }
 }
 
-// State-changing requests sent by a browser must come from the website itself:
-// EMPLOYEE_PORTAL_URL or the API's existing website allow-list (e.g. the www address;
-// in development also localhost). Defence in depth with SameSite=Strict and CSRF.
-export function employeeOriginGuard(isAllowedOrigin = () => false) {
-  return (req, res, next) => {
-    if (SAFE_METHODS.has(req.method)) return next();
-    const origin = req.headers.origin;
-    const allowed =
-      origin === employeePortalOrigin() ||
-      (origin && isAllowedOrigin(origin)) ||
-      (!config.isProduction && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || ""));
-    if ((origin && !allowed) || req.headers["sec-fetch-site"] === "cross-site") {
-      return res.status(403).json({ ok: false, code: "ORIGIN_REJECTED", message: "This request was blocked." });
-    }
-    return next();
-  };
+// State-changing requests sent by a browser must come from the employee portal itself
+// (EMPLOYEE_PORTAL_URL; in development also localhost and *.localhost). The main
+// website's origins are NOT accepted: employee cookies live only on the employee
+// subdomain. Defence in depth with SameSite=Strict and the CSRF token.
+export function employeeOriginGuard(req, res, next) {
+  if (SAFE_METHODS.has(req.method)) return next();
+  const origin = req.headers.origin;
+  const allowed =
+    origin === employeePortalOrigin() ||
+    (!config.isProduction && /^http:\/\/((?:[a-z0-9-]+\.)?localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || ""));
+  if ((origin && !allowed) || req.headers["sec-fetch-site"] === "cross-site") {
+    return res.status(403).json({ ok: false, code: "ORIGIN_REJECTED", message: "This request was blocked." });
+  }
+  return next();
 }

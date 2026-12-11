@@ -345,7 +345,7 @@ describe("two-factor sign-in (authenticator app)", () => {
 
 describe("unauthorised access and CSP reporting", () => {
   test("no session → 401 on account and dashboard endpoints", async () => {
-    for (const [method, path] of [["GET", "/auth/me"], ["POST", "/auth/reauth"], ["POST", "/auth/2fa/setup"], ["POST", "/auth/logout"], ["GET", "/admin/overview"], ["GET", "/admin/audit"]]) {
+    for (const [method, path] of [["GET", "/auth/me"], ["POST", "/auth/reauth"], ["POST", "/auth/2fa/setup"], ["GET", "/admin/overview"], ["GET", "/admin/audit"]]) {
       assert.equal((await t.api(method, `/api/survey${path}`, { body: method === "GET" ? undefined : {} })).status, 401, `${method} ${path}`);
     }
   });
@@ -356,5 +356,74 @@ describe("unauthorised access and CSP reporting", () => {
     assert.equal((await send(report)).status, 204);
     assert.equal((await send(JSON.stringify([{ type: "csp-violation", body: { documentURL: "https://dovehealthservices.com/", effectiveDirective: "img-src", blockedURL: "https://x.example/a.png" } }]), "application/reports+json")).status, 204);
     assert.equal((await send("x".repeat(20_000))).status, 413);
+  });
+});
+
+// Regression: "the Admin Logout button doesn't work". Root cause: the dashboard cleared its
+// own state whatever POST /auth/logout answered, and the API answered an ended session
+// with a bare 401 without clearing the cookie. When the logout request failed (e.g. a
+// 502/504 while the API was waking up behind the proxy), the server session and cookie
+// survived and the next page load signed the admin straight back in.
+describe("Super Admin sign-out", () => {
+  const logout = (s, headers = {}) =>
+    fetch(`${t.base}/api/survey/auth/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(s ? { Cookie: s.cookie } : {}), ...headers },
+      body: "{}",
+    });
+  const clearedCookie = (res) => res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=;`)) || "";
+
+  test("signing out revokes the server session and clears the cookie with matching attributes", async () => {
+    const s = await t.signInAdmin();
+    const res = await logout(s, { "X-CSRF-Token": s.csrf });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).signedOut, true);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const c = clearedCookie(res);
+    for (const attr of ["Path=/", "HttpOnly", "SameSite=Strict", "Secure", "Max-Age=0", "Expires=Thu, 01 Jan 1970"]) assert.ok(c.includes(attr), `${attr} in ${c}`);
+    assert.ok((await sessionDoc(s)).revokedAt, "server-side session revoked");
+    // The old cookie can no longer do anything.
+    for (const [method, path] of [["GET", "/auth/me"], ["GET", "/admin/overview"], ["GET", "/admin/system"], ["POST", "/auth/reauth"]]) {
+      assert.equal((await t.api(method, `/api/survey${path}`, { token: s, body: method === "GET" ? undefined : { password: PASSWORD } })).status, 401, `${method} ${path}`);
+    }
+    assert.ok(await AuditLog.exists({ action: "auth.logout" }));
+  });
+
+  test("a live session can't be ended without its CSRF token (or from another site)", async () => {
+    const s = await t.signInAdmin();
+    const noCsrf = await logout(s);
+    assert.equal(noCsrf.status, 403);
+    assert.equal((await noCsrf.json()).code, "CSRF_REJECTED");
+    assert.equal(clearedCookie(noCsrf), "");
+    const foreign = await logout(s, { "X-CSRF-Token": s.csrf, Origin: "https://evil.example" });
+    assert.equal(foreign.status, 403);
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s })).status, 200, "still signed in");
+  });
+
+  test("regression: an expired or idle session's cookie is still cleared (was: 401 and a stale cookie)", async () => {
+    const s = await t.signInAdmin();
+    await AdminSession.updateOne({ _id: (await sessionDoc(s))._id }, { $set: { lastSeenAt: new Date(Date.now() - 24 * 3600_000) } });
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s })).status, 401, "session already idle");
+    const res = await logout(s, { "X-CSRF-Token": s.csrf });
+    assert.equal(res.status, 200);
+    assert.ok(clearedCookie(res).includes("Max-Age=0"));
+    assert.ok((await sessionDoc(s)).revokedAt);
+  });
+
+  test("signing out with no session, or a tampered cookie, still clears the cookie", async () => {
+    const none = await logout(null);
+    assert.equal(none.status, 200);
+    assert.ok(clearedCookie(none).includes("Max-Age=0"));
+    const forged = await logout({ cookie: `${SESSION_COOKIE}=not.a.jwt` });
+    assert.equal(forged.status, 200);
+    assert.ok(clearedCookie(forged).includes("Max-Age=0"));
+  });
+
+  test("signing out one session leaves other admin sessions alone", async () => {
+    const a = await t.signInAdmin();
+    const b = await t.signInAdmin();
+    assert.equal((await logout(a, { "X-CSRF-Token": a.csrf })).status, 200);
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: a })).status, 401);
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: b })).status, 200);
   });
 });

@@ -85,6 +85,23 @@ export function originGuard(isAllowedOrigin) {
 
 // ---------------------------------------------------------------- sessions
 
+// The admin session named by the request's cookie (signature, audience and a server-side
+// record that isn't revoked), or null. Used by sign-out, which must work even when the
+// session has otherwise ended. Expiry is ignored here on purpose: ending an expired
+// session is harmless and lets sign-out always clean up.
+export async function presentedAdminSession(req) {
+  const token = readCookie(req, SESSION_COOKIE);
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"], audience: "dove-survey-admin", issuer: "dove-survey", ignoreExpiration: true });
+    return await AdminSession.findOne({ tokenId: payload.jti, user: payload.sub, revokedAt: null });
+  } catch {
+    return null;
+  }
+}
+
+export { csrfValid as adminCsrfValid };
+
 const expired = (res) => res.status(401).json({ ok: false, message: "Your session has expired. Please sign in again." });
 
 // Verifies the session cookie, the matching server-side session and the user.

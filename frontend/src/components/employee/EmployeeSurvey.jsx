@@ -160,13 +160,13 @@ function Question({ q, index, value, onChange, error }) {
 
 function Back() {
   return (
-    <Link to="/employee" className="esv-back">
-      <ArrowLeft size={16} aria-hidden="true" /> Back to employee resources
+    <Link to="/" className="esv-back">
+      <ArrowLeft size={16} aria-hidden="true" /> Back to the employee portal
     </Link>
   );
 }
 
-/** A survey opened inside the Employee page (/employee/surveys/:key). */
+/** A survey opened inside the employee portal (/survey, or /survey/:key for other forms). */
 export default function EmployeeSurvey({ formKey, onSessionEnded }) {
   const [load, setLoad] = useState({ loading: true, error: null, data: null });
   const [answers, setAnswers] = useState({});
