@@ -18,7 +18,6 @@ import heroRoutes from "./routes/hero.routes.js";
 import requestRoutes from "./routes/request.routes.js";
 import enquiryRoutes from "./routes/enquiry.routes.js";
 import appointmentRoutes from "./routes/appointment.routes.js";
-import employeeRoutes from "./routes/employee.routes.js";
 
 // Employee & Client Feedback Survey Portal (served by the main website at /survey and /admin)
 import { createSurveyRouter } from "./survey/index.js";
@@ -183,7 +182,8 @@ export function createApp() {
   app.use("/api/request", requestRoutes);
   app.use("/api/enquiry", enquiryRoutes);
   app.use("/api/appointment", appointmentRoutes);
-  app.use("/api/employee", employeeRoutes);
+  // The Employee page signs staff in with Google (/api/survey/employee); the former
+  // shared-password endpoint (/api/employee/access) has been removed.
 
   /* ================= HEALTH ================= */
 

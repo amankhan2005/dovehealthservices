@@ -11,10 +11,13 @@ import { Spinner } from "./components/ui";
 // The admin area is a separate bundle: survey respondents never download it.
 const AdminRoot = lazy(() => import("./admin/AdminRoot"));
 
+const loading = <div className="grid min-h-dvh place-items-center text-muted"><Spinner className="size-6" /></div>;
+
 export default function App() {
   return (
-    // Served on the main website's domain: the public portal at /survey/*, the
-    // Super Admin dashboard at /admin/*. Every other path belongs to the main website.
+    // Served on the main website's domain: public client feedback at /feedback, the
+    // public portal at /survey/*, the Super Admin dashboard at /admin/*. Every other
+    // path belongs to the main website (staff use its /employee page).
     <Routes>
       {/* Only reached in local development; in production "/" is the main website. */}
       <Route index element={<Navigate to="/survey" replace />} />
@@ -24,10 +27,14 @@ export default function App() {
         <Route path="unsubscribe" element={<Unsubscribe />} />
         <Route path=":type" element={<SurveyPage />} />
       </Route>
+      {/* Public client feedback: anyone, no sign-in. */}
+      <Route path="feedback" element={<PublicLayout />}>
+        <Route index element={<SurveyPage fixedType="client" />} />
+      </Route>
       <Route
         path="admin/*"
         element={
-          <Suspense fallback={<div className="grid min-h-dvh place-items-center text-muted"><Spinner className="size-6" /></div>}>
+          <Suspense fallback={loading}>
             <AdminRoot />
           </Suspense>
         }

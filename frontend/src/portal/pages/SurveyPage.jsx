@@ -271,8 +271,10 @@ function isAnswered(q, v) {
   return true;
 }
 
-export default function SurveyPage() {
-  const { type } = useParams();
+// fixedType: set by routes that always show one survey (/feedback → client).
+export default function SurveyPage({ fixedType }) {
+  const routeParams = useParams();
+  const type = fixedType || routeParams.type;
   const [params] = useSearchParams();
   const inviteToken = params.get("invite") || "";
   const valid = type === "employee" || type === "client";

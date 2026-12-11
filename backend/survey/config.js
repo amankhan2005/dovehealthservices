@@ -85,11 +85,82 @@ export const config = {
   // Retention: delete survey responses older than N days. 0 = keep (default).
   responseRetentionDays: int(env.SURVEY_RESPONSE_RETENTION_DAYS, 0),
   auditRetentionDays: int(env.SURVEY_AUDIT_RETENTION_DAYS, 0),
+
+  // ---------------------------------------------------------------- employee portal
+  // The main website's Employee page (https://dovehealthservices.com/employee): Google
+  // sign-in only. Off until every required value below is set (see employeePortalProblems).
+  employee: {
+    // Origin of the website that hosts /employee (e.g. https://dovehealthservices.com).
+    // The OAuth redirect URI and the post-sign-in page are derived from it.
+    portalUrl: (env.EMPLOYEE_PORTAL_URL || "").replace(/\/+$/, ""),
+    // Google OAuth 2.0 web client (Google Cloud console). The secret stays on the server.
+    googleClientId: env.GOOGLE_OAUTH_CLIENT_ID || "",
+    googleClientSecret: env.GOOGLE_OAUTH_CLIENT_SECRET || "",
+    // Exact email domains that may sign in (comma-separated). No default: an organisation
+    // confirms its own domain. Subdomains and lookalikes never match.
+    allowedDomains: list(env.EMPLOYEE_ALLOWED_EMAIL_DOMAINS).map((d) => d.toLowerCase()),
+    // Also require Google's hosted-domain ("hd") claim, i.e. an account managed by the
+    // organisation's Google Workspace, not a personal Google account using that address.
+    requireWorkspace: bool(env.EMPLOYEE_REQUIRE_GOOGLE_WORKSPACE, true),
+    sessionHours: int(env.EMPLOYEE_SESSION_HOURS, 8),
+    sessionIdleMinutes: int(env.EMPLOYEE_SESSION_IDLE_MINUTES, 60),
+    // Cool-down periods end at midnight in this time zone (submitted on the 11th with a
+    // 15-day cool-down → open again from the start of the 26th).
+    timeZone: env.EMPLOYEE_TIME_ZONE || "America/New_York",
+    // Automated tests only: a local stand-in for Google's token and key endpoints
+    // (read when used, so a test can start its stand-in first).
+    get testGoogleBase() {
+      return env.NODE_ENV === "test" ? (env.GOOGLE_OAUTH_TEST_BASE || "").replace(/\/+$/, "") : "";
+    },
+  },
+};
+
+const DOMAIN_RE = /^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
+
+// Why the employee portal is off (empty list = ready). Unlike validateConfig, these
+// never stop the rest of the survey API from starting: the portal is optional.
+export function employeePortalProblems() {
+  const e = config.employee;
+  const problems = [];
+  if (!e.portalUrl) problems.push("EMPLOYEE_PORTAL_URL is not set.");
+  else {
+    try {
+      const u = new URL(e.portalUrl);
+      if (u.pathname !== "/" || u.search || u.hash) problems.push("EMPLOYEE_PORTAL_URL must be an origin only, e.g. https://dovehealthservices.com.");
+      if (isProduction && u.protocol !== "https:") problems.push("EMPLOYEE_PORTAL_URL must use https in production.");
+    } catch {
+      problems.push("EMPLOYEE_PORTAL_URL is not a valid URL.");
+    }
+  }
+  if (!e.googleClientId) problems.push("GOOGLE_OAUTH_CLIENT_ID is not set.");
+  if (!e.googleClientSecret) problems.push("GOOGLE_OAUTH_CLIENT_SECRET is not set.");
+  if (!e.allowedDomains.length) problems.push("EMPLOYEE_ALLOWED_EMAIL_DOMAINS is not set.");
+  for (const d of e.allowedDomains) {
+    if (!DOMAIN_RE.test(d)) problems.push(`EMPLOYEE_ALLOWED_EMAIL_DOMAINS: "${d}" is not a plain domain name (no @, wildcards or spaces).`);
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: e.timeZone });
+  } catch {
+    problems.push(`EMPLOYEE_TIME_ZONE "${e.timeZone}" is not a valid IANA time zone.`);
+  }
+  return problems;
+}
+
+export const employeePortalOrigin = () => {
+  try {
+    return new URL(config.employee.portalUrl).origin;
+  } catch {
+    return "";
+  }
 };
 
 // "__Host-" cookies must be Secure, Path=/ and have no Domain, so no other
 // subdomain can set or overwrite them.
 export const SESSION_COOKIE = config.cookieSecure ? "__Host-dove_admin_session" : "dove_admin_session";
+// Employee area cookies: a different name and JWT audience from the admin session, so
+// neither can ever be used as the other. Host-only on the website's domain.
+export const EMPLOYEE_SESSION_COOKIE = config.cookieSecure ? "__Host-dove_employee_session" : "dove_employee_session";
+export const EMPLOYEE_OAUTH_COOKIE = config.cookieSecure ? "__Host-dove_employee_oauth" : "dove_employee_oauth";
 
 const KEY_RE = /^[A-Za-z0-9+/]{43}=$/; // 32 bytes, base64
 

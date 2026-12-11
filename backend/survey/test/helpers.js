@@ -20,8 +20,6 @@ process.env.ADMIN_USER = "site-admin-test";
 process.env.ADMIN_PASS = "site-admin-pass-test-123";
 process.env.ADMIN_EMAIL = "admin@test.invalid";
 process.env.RECEIVER_EMAIL = "receiver@test.invalid";
-process.env.EMPLOYEE_PORTAL_PASSWORD = "employee-portal-test-pass";
-process.env.EMPLOYEE_ACCESS_MAX_FAILS = "5";
 
 // The Super Admin signs in with these (ADMIN_EMAIL / ADMIN_PASS above): no seeded account.
 export const ADMIN = { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASS };

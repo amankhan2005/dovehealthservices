@@ -34,7 +34,9 @@ const ResponseSchema = new mongoose.Schema(
     ratingAverage: { type: Number, default: null },
     ratingCount: { type: Number, default: 0 },
 
-    source: { type: String, enum: ["invitation", "public"], default: "public" },
+    // employee_portal: submitted by a signed-in employee (verified Google identity).
+    source: { type: String, enum: ["invitation", "public", "employee_portal"], default: "public" },
+    employeeAccount: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyEmployeeAccount", default: null },
     invitation: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyInvitation", default: null },
     campaign: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyCampaign", default: null },
     run: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyCampaignRun", default: null },
@@ -46,6 +48,7 @@ const ResponseSchema = new mongoose.Schema(
 ResponseSchema.index({ surveyType: 1, submittedAt: -1 });
 ResponseSchema.index({ "answers.question": 1 });
 ResponseSchema.index({ emailHash: 1 });
+ResponseSchema.index({ employeeAccount: 1, submittedAt: -1 }, { partialFilterExpression: { employeeAccount: { $type: "objectId" } } });
 ResponseSchema.index(
   { invitation: 1 },
   { unique: true, partialFilterExpression: { invitation: { $type: "objectId" } } }

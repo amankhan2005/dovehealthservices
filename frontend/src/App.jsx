@@ -61,6 +61,8 @@ export default function App() {
           <Route path="/treatment-recovery" element={<TreatmentRecovery />} />
           <Route path="/book-appointment" element={<BookAppointment />} />
           <Route path="/employee" element={<Employee />} />
+          {/* Employee surveys open inside the Employee page (Google sign-in required). */}
+          <Route path="/employee/surveys/:key" element={<Employee />} />
 
           {/* Strategies */}
           <Route path="/strategies/personal-objective" element={<PersonalObjective />} />

@@ -160,45 +160,20 @@ describe("private files", () => {
   });
 });
 
-describe("employee area access (password verified on the server)", () => {
-  test("the correct password returns the employee forms", async () => {
-    const res = await t.api("POST", "/api/employee/access", { body: { password: "employee-portal-test-pass" } });
-    assert.equal(res.status, 200);
-    assert.equal(res.data.forms.length, 7);
-    assert.ok(res.data.forms.every((f) => f.title && f.url.startsWith("https://")));
-    assert.equal(res.headers.get("cache-control"), "no-store");
-  });
-
-  test("wrong or missing passwords get no forms", async () => {
-    const wrong = await t.api("POST", "/api/employee/access", { body: { password: "doveHealthCare@2026" } });
-    assert.equal(wrong.status, 401);
-    assert.ok(!wrong.data.forms);
-    assert.equal((await t.api("POST", "/api/employee/access", { body: {} })).status, 400);
-    assert.equal((await t.api("POST", "/api/employee/access", { body: { password: ["x"] } })).status, 400);
-    assert.equal((await t.api("GET", "/api/employee/access")).status, 404);
-  });
-
-  test("the employee area fails closed when no password is configured", async () => {
-    const saved = process.env.EMPLOYEE_PORTAL_PASSWORD;
-    delete process.env.EMPLOYEE_PORTAL_PASSWORD;
-    try {
-      const res = await t.api("POST", "/api/employee/access", { body: { password: "" + saved } });
-      assert.equal(res.status, 503);
-      assert.ok(!res.data.forms);
-    } finally {
-      process.env.EMPLOYEE_PORTAL_PASSWORD = saved;
+describe("employee area access", () => {
+  test("the shared-password endpoint is gone: no password unlocks the employee forms", async () => {
+    for (const body of [{ password: "employee-portal-test-pass" }, { password: "anything" }, {}]) {
+      const res = await t.api("POST", "/api/employee/access", { body });
+      assert.equal(res.status, 404);
+      assert.ok(!JSON.stringify(res.data || "").includes("pdf.ac"), "no form links");
     }
   });
 
-  test("repeated wrong passwords are blocked, and stay blocked even for the right one", async () => {
-    let blocked = false;
-    for (let i = 0; i < 8 && !blocked; i += 1) {
-      const res = await t.api("POST", "/api/employee/access", { body: { password: `guess-${i}` } });
-      blocked = res.status === 429;
-    }
-    assert.ok(blocked, "no 429 after repeated failures");
-    const right = await t.api("POST", "/api/employee/access", { body: { password: "employee-portal-test-pass" } });
-    assert.equal(right.status, 429);
+  test("the employee forms need a Google-verified employee session", async () => {
+    // Portal not configured in this file: closed. (Signed-in access: employee-portal.test.js.)
+    const res = await t.api("GET", "/api/survey/employee/resources");
+    assert.ok([401, 503].includes(res.status));
+    assert.ok(!JSON.stringify(res.data).includes("pdf.ac"));
   });
 });
 

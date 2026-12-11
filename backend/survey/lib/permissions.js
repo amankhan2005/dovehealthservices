@@ -10,6 +10,7 @@ export const SUPER_ADMIN_PERMISSIONS = [
   "questions:manage", "surveys:manage", "recipients:read", "recipients:manage",
   "campaigns:read", "campaigns:manage", "audit:read",
   "appointments:read", "appointments:manage",
+  "employee_portal:read", "employee_portal:manage",
   "contacts:reveal",
 ];
 

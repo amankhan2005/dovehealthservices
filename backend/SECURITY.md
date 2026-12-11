@@ -47,32 +47,27 @@ Other fixes in this area:
 
 ## 1b. Employee area (main website `/employee`)
 
-**Before:** the shared password was compared in the browser. Its value
-(`VITE_EMPLOYEE_PASSWORD`, or the hard-coded fallback) and the full list of employee form links
-were compiled into the public JavaScript, so anyone could read both without logging in.
-**Treat the old password as public** and set a new one.
+**History:** the shared password was first compared in the browser (public), then on the server
+(`POST /api/employee/access`, `EMPLOYEE_PORTAL_PASSWORD`). Both are gone.
 
-**Now:**
-1. The employee page shows the same password screen. On submit, the browser sends the typed
-   password over HTTPS to `POST /api/employee/access`.
-2. The API compares it with `EMPLOYEE_PORTAL_PASSWORD` — a server-only environment variable —
-   using a constant-time comparison. Missing/invalid input → `400`; wrong → `401`; not configured
-   → `503` (fails closed); more than `EMPLOYEE_ACCESS_MAX_FAILS` (default 10) wrong attempts per IP
-   in 15 minutes → `429`, even for the right password, until the window passes.
-3. Only after a correct password does the API return the forms list
-   (`backend/config/employeeForms.js`); responses are `Cache-Control: no-store`. The password is
-   never stored or logged.
-4. The browser keeps the returned forms in `sessionStorage` until the tab closes (same behaviour as
-   before). No password or token is stored.
+**Now — Google sign-in only** (details: `survey/EMPLOYEE_PORTAL.md`):
+1. The Employee page shows one button, **Continue with Google**. No password is asked for or stored.
+2. The API runs the OAuth authorization-code flow with PKCE, state and nonce, exchanges the code
+   server to server, and verifies Google's ID token itself (signature, issuer, audience, expiry,
+   nonce). Nothing the browser sends about the person's identity is used.
+3. Access requires `email_verified`, an email whose domain **equals** `EMPLOYEE_ALLOWED_EMAIL_DOMAINS`
+   (parsed, no suffix matching, ASCII only) and, by default, Google's Workspace `hd` claim for that
+   domain. Personal accounts and lookalike domains are refused.
+4. The session is an HttpOnly, Secure, SameSite=Strict, host-only cookie on the website's domain
+   (`__Host-dove_employee_session`), reached through the website's signed proxy; separate from the
+   admin session. State-changing requests need the per-session CSRF token and the website's origin.
+5. The staff forms list (`backend/config/employeeForms.js`, shown with QR codes) and the employee
+   surveys are returned only for a valid employee session (`GET /api/survey/employee/resources`,
+   `/forms`). Responses are `Cache-Control: no-store`.
 
-Verified: production builds of both websites contain no password, admin credential, API key,
-database URL, webhook secret or employee form link — even when `VITE_EMPLOYEE_PASSWORD` is still
-set in the build environment. (One `pdf.ac` link remains: the footer's public "Consent forms PRP"
-link, added deliberately in commit `5c29916`.)
-
-Limits of this design: it is one shared password, not per-person accounts. Anyone who has it can
-pass it on, and it doesn't revoke access for someone who leaves — change the password when staff
-leave. The form links themselves are not secret once opened; whoever has a link can open it.
+Each person signs in with their own account, so access ends when their Workspace account is
+suspended, or when a Super Admin switches them off (Dashboard → Employee area). The form links
+themselves are not secret once opened; whoever has a link can open it.
 
 ## 2. MongoDB driver
 

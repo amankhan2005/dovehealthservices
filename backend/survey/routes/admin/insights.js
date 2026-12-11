@@ -33,7 +33,7 @@ const listSchema = z.object({
   minRating: z.coerce.number().min(1).max(5).optional(),
   maxRating: z.coerce.number().min(1).max(5).optional(),
   hasComment: z.enum(["true", "false"]).optional(),
-  source: z.enum(["invitation", "public"]).optional(),
+  source: z.enum(["invitation", "public", "employee_portal"]).optional(),
   sort: z.enum(["newest", "oldest", "rating_high", "rating_low"]).default("newest"),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(5).max(100).default(20),

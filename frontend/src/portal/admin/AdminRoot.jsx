@@ -11,6 +11,7 @@ import Campaigns, { CampaignDetail } from "./Campaigns";
 import AuditLog from "./AuditLog";
 import Appointments from "./Appointments";
 import Surveys from "./Surveys";
+import EmployeePortal from "./EmployeePortal";
 import { useAuth } from "./AuthContext";
 
 function Guard({ perm, children }) {
@@ -36,6 +37,7 @@ export default function AdminRoot() {
           <Route path="campaigns/:id" element={<Guard perm="campaigns:read"><CampaignDetail /></Guard>} />
           <Route path="audit" element={<Guard perm="audit:read"><AuditLog /></Guard>} />
           <Route path="appointments" element={<Guard perm="appointments:read"><Appointments /></Guard>} />
+          <Route path="employee-portal" element={<Guard perm="employee_portal:read"><EmployeePortal /></Guard>} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>
       </Routes>

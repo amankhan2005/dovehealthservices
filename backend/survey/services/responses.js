@@ -107,7 +107,7 @@ export function ratingSummary(answers) {
   return { ratingAverage: Math.round(avg * 100) / 100, ratingCount: ratings.length };
 }
 
-export async function createResponse({ surveyType, answers, comment, name, email, invitation }) {
+export async function createResponse({ surveyType, answers, comment, name, email, invitation, source = "public", employeeAccount = null }) {
   const normalised = normaliseEmail(email);
   return Response.create({
     surveyType,
@@ -118,7 +118,8 @@ export async function createResponse({ surveyType, answers, comment, name, email
     emailHash: emailIndex(normalised),
     emailMasked: maskEmail(normalised),
     ...ratingSummary(answers),
-    source: invitation ? "invitation" : "public",
+    source: invitation ? "invitation" : source,
+    employeeAccount,
     invitation: invitation?._id || null,
     campaign: invitation?.campaign || null,
     run: invitation?.run || null,

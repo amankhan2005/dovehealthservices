@@ -1,0 +1,212 @@
+// Employee area API for the main website's /employee page (mounted at
+// /api/survey/employee, reached through the website's signed Netlify proxy, so the
+// session is a first-party cookie on dovehealthservices.com). Google sign-in only;
+// every other endpoint needs an employee session and shows the signed-in employee
+// their OWN surveys and history only.
+
+import express from "express";
+import { z } from "zod";
+import { config, employeePortalProblems } from "../config.js";
+import { EmployeeAccount, EmployeeSession } from "../models/index.js";
+import { ah, cleanText, notFound, parse } from "../lib/http.js";
+import { decrypt, emailIndex, encrypt, safeEqual } from "../lib/crypto.js";
+import { maskEmail } from "../lib/mask.js";
+import { checkCompanyIdentity } from "../lib/employeeIdentity.js";
+import { exchangeCode, newAuthRequest, OidcError } from "../lib/googleOidc.js";
+import {
+  clearEmployeeSessionCookie,
+  employeeCsrfToken,
+  requireEmployee,
+  setOAuthCookie,
+  startEmployeeSession,
+  takeOAuthCookie,
+} from "../middleware/employeeAuth.js";
+import { employeeAuthLimiter, publicReadLimiter, submitLimiter } from "../middleware/rateLimits.js";
+import { audit } from "../services/audit.js";
+import { formForEmployee, formsForEmployee, historyForEmployee, loadForm, submitForm } from "../services/employeeForms.js";
+import { COMMENT_MAX } from "../services/responses.js";
+import { EMPLOYEE_FORMS } from "../../config/employeeForms.js";
+
+const router = express.Router();
+const enabled = () => employeePortalProblems().length === 0;
+// The existing Employee page on the main website.
+const PORTAL_PATH = "/employee";
+
+// Absolute URLs on the configured portal only (never built from request data).
+const portalUrl = (path = "") => `${config.employee.portalUrl}${PORTAL_PATH}${path}`;
+// Sign-in problems go back to the Employee page, which shows the message.
+const toLogin = (res, error) => res.redirect(303, portalUrl(`?error=${encodeURIComponent(error)}`));
+
+// Audit entries for employee actions name the employee by masked address only.
+const asEmployee = (employee) => ({ _id: null, email: `employee:${employee.emailMasked}` });
+
+router.get("/config", publicReadLimiter, (req, res) => {
+  res.json({ ok: true, enabled: enabled(), workspaceRequired: config.employee.requireWorkspace });
+});
+
+// Every other endpoint is closed until the portal is configured.
+router.use((req, res, next) => {
+  if (enabled()) return next();
+  if (req.path.startsWith("/auth/google/")) return res.redirect(303, `${PORTAL_PATH}?error=unavailable`);
+  return res.status(503).json({ ok: false, code: "EMPLOYEE_PORTAL_DISABLED", message: "The employee portal isn't available yet." });
+});
+
+// ---------------------------------------------------------------- Google sign-in
+
+router.get("/auth/google/start", employeeAuthLimiter, (req, res) => {
+  const request = newAuthRequest();
+  setOAuthCookie(res, request);
+  res.set("Cache-Control", "no-store");
+  res.redirect(302, request.url);
+});
+
+const callbackSchema = z.object({
+  code: z.string().min(1).max(2048).optional(),
+  state: z.string().min(1).max(200).optional(),
+  error: z.string().max(200).optional(),
+});
+
+router.get(
+  "/auth/google/callback",
+  employeeAuthLimiter,
+  ah(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const q = callbackSchema.safeParse(req.query);
+    const pending = takeOAuthCookie(req, res);
+    if (!q.success) return toLogin(res, "google");
+    if (q.data.error) return toLogin(res, q.data.error === "access_denied" ? "cancelled" : "google");
+    if (!pending || !q.data.state || !q.data.code || !safeEqual(q.data.state, pending.state)) {
+      await audit(req, "employee.login_failed", { details: { reason: "state_mismatch" } });
+      return toLogin(res, "expired");
+    }
+
+    let claims;
+    try {
+      claims = await exchangeCode({ code: q.data.code, verifier: pending.verifier, nonce: pending.nonce });
+    } catch (err) {
+      const reason = err instanceof OidcError ? err.reason : "token_error";
+      await audit(req, "employee.login_failed", { details: { reason } });
+      return toLogin(res, "google");
+    }
+
+    const identity = checkCompanyIdentity(claims, config.employee);
+    if (!identity.ok) {
+      // The address itself is not recorded: personal accounts are outside the organisation.
+      await audit(req, "employee.login_rejected", { details: { reason: identity.reason, domain: identity.domain || "" } });
+      const error = { email_not_verified: "unverified", not_workspace_account: "workspace" }[identity.reason] || "domain";
+      return toLogin(res, error);
+    }
+
+    const name = cleanText(claims.name || [claims.given_name, claims.family_name].filter(Boolean).join(" ") || identity.email.split("@")[0], 120);
+    const now = new Date();
+    const employee = await EmployeeAccount.findOneAndUpdate(
+      { googleSub: claims.sub },
+      {
+        $set: {
+          name,
+          emailEnc: encrypt(identity.email),
+          emailHash: emailIndex(identity.email),
+          emailMasked: maskEmail(identity.email),
+          domain: identity.domain,
+          lastLoginAt: now,
+        },
+        $setOnInsert: { googleSub: claims.sub, firstLoginAt: now, active: true },
+      },
+      { upsert: true, new: true }
+    );
+    if (!employee.active) {
+      await audit(req, "employee.login_rejected", { actor: asEmployee(employee), targetType: "employee", targetId: employee._id, details: { reason: "account_disabled" } });
+      return toLogin(res, "disabled");
+    }
+
+    await startEmployeeSession(employee, req, res);
+    await audit(req, "employee.login", { actor: asEmployee(employee), targetType: "employee", targetId: employee._id });
+    return res.redirect(303, portalUrl());
+  })
+);
+
+// ---------------------------------------------------------------- session
+
+router.get(
+  "/me",
+  requireEmployee,
+  ah(async (req, res) => {
+    const account = await EmployeeAccount.findById(req.employee._id).select("+emailEnc").lean();
+    res.json({
+      ok: true,
+      employee: { name: account.name, email: decrypt(account.emailEnc) },
+      csrfToken: employeeCsrfToken(req.employeeSession),
+      sessionExpiresAt: req.employeeSession.expiresAt,
+    });
+  })
+);
+
+router.post(
+  "/auth/logout",
+  requireEmployee,
+  ah(async (req, res) => {
+    await EmployeeSession.updateOne({ _id: req.employeeSession._id }, { $set: { revokedAt: new Date() } });
+    clearEmployeeSessionCookie(res);
+    await audit(req, "employee.logout", { actor: asEmployee(req.employee), targetType: "employee", targetId: req.employee._id });
+    res.json({ ok: true });
+  })
+);
+
+// ---------------------------------------------------------------- forms
+
+// Staff documents shown with QR codes on the Employee page (external links). Previously
+// unlocked by the shared password; now only for a signed-in employee.
+router.get(
+  "/resources",
+  requireEmployee,
+  (req, res) => {
+    res.json({ ok: true, forms: EMPLOYEE_FORMS });
+  }
+);
+
+router.get(
+  "/forms",
+  requireEmployee,
+  ah(async (req, res) => {
+    const [forms, history] = await Promise.all([formsForEmployee(req.employee._id), historyForEmployee(req.employee._id)]);
+    res.json({ ok: true, timeZone: config.employee.timeZone, forms, history });
+  })
+);
+
+router.get(
+  "/forms/:key",
+  requireEmployee,
+  ah(async (req, res) => {
+    const form = await loadForm(req.params.key);
+    const view = form && (await formForEmployee(form, req.employee._id));
+    if (!view) throw notFound("This form isn't available.");
+    res.json({ ok: true, timeZone: config.employee.timeZone, commentMaxLength: COMMENT_MAX, ...view });
+  })
+);
+
+const submissionSchema = z.object({
+  answers: z.record(z.string(), z.unknown()).default({}),
+  comment: z.string().max(COMMENT_MAX, `Please keep comments under ${COMMENT_MAX} characters.`).optional().default(""),
+  consent: z.literal(true, { error: "Please confirm you have read the privacy notice." }),
+});
+
+router.post(
+  "/forms/:key/submissions",
+  submitLimiter,
+  requireEmployee,
+  ah(async (req, res) => {
+    const form = await loadForm(req.params.key);
+    if (!form) throw notFound("This form isn't available.");
+    const body = parse(submissionSchema, req.body || {});
+    const result = await submitForm({ employee: req.employee, form, answers: body.answers, comment: body.comment });
+    await audit(req, "employee_form.submitted", {
+      actor: asEmployee(req.employee),
+      targetType: "employee_submission",
+      targetId: result.submission._id,
+      details: { form: form.key },
+    });
+    res.status(201).json({ ok: true, id: String(result.submission._id), thankYouMessage: result.thankYouMessage, form: { key: form.key, name: form.name, ...result.status } });
+  })
+);
+
+export default router;

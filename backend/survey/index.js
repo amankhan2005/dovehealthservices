@@ -18,6 +18,10 @@ import campaignRoutes from "./routes/admin/campaigns.js";
 import userRoutes from "./routes/admin/users.js";
 import managementRoutes from "./routes/admin/management.js";
 import appointmentRoutes from "./routes/admin/appointments.js";
+import employeePortalRoutes from "./routes/admin/employeePortal.js";
+import employeeRoutes from "./routes/employee.js";
+import { employeeOriginGuard } from "./middleware/employeeAuth.js";
+import { ensureEmployeeForms } from "./services/employeeForms.js";
 import { ensureSurveyDefaults } from "./services/defaults.js";
 import { startScheduler, stopScheduler } from "./services/scheduler.js";
 import { SchedulerStatus } from "./models/index.js";
@@ -49,6 +53,9 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
   router.use("/webhooks", express.raw({ type: "*/*", limit: "256kb" }), webhookRoutes);
   router.use("/public", express.json({ limit: "64kb" }), publicRoutes);
   router.use("/auth", requireNetlifyProxy, originGuard(isAllowedOrigin), express.json({ limit: "8kb" }), authRoutes);
+  // Employee area of the main website (/employee, Google sign-in): its own sessions,
+  // CSRF and origin rule; through the signed proxy only, like sign-in and the dashboard.
+  router.use("/employee", requireNetlifyProxy, employeeOriginGuard(isAllowedOrigin), express.json({ limit: "64kb" }), employeeRoutes);
 
   const admin = express.Router();
   admin.use(requireNetlifyProxy, adminLimiter, originGuard(isAllowedOrigin), express.json({ limit: "2mb" }), requireAdmin, requirePasswordCurrent, requireTwoFactorSetup);
@@ -76,7 +83,7 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
       next(err);
     }
   });
-  admin.use(insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes);
+  admin.use(insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes, employeePortalRoutes);
   router.use("/admin", admin);
 
   router.use((req, res) => res.status(404).json({ ok: false, message: "Not found." }));
@@ -88,6 +95,7 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
 export async function initSurvey({ scheduler = config.schedulerEnabled, source = "in-process" } = {}) {
   if (!surveyConfigured) return;
   await ensureSurveyDefaults();
+  await ensureEmployeeForms();
   if (scheduler) startScheduler({ source });
 }
 

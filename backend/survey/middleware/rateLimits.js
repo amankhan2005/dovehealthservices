@@ -40,3 +40,12 @@ export const adminLimiter = rateLimit({
   legacyHeaders: false,
   message: message("Too many requests. Please slow down."),
 });
+
+// Employee portal Google sign-in round trips (start + callback) per address.
+export const employeeAuthLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: scale(60),
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: message("Too many sign-in attempts. Please wait a few minutes and try again."),
+});

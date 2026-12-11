@@ -1,6 +1,8 @@
 # One Netlify site, one domain, one Vite project (this folder):
 #   /            main Dove Health website          → index.html  (src/)
-#   /survey/*    public survey portal              ┐ portal.html (src/portal/)
+#                (/employee: staff area, Google sign-in, part of the main website)
+#   /feedback    public client feedback (no login) ┐
+#   /survey/*    public survey portal              │ portal.html (src/portal/)
 #   /admin/*     Super Admin dashboard             ┘
 #
 # Netlify site settings: Base directory = frontend, Publish directory = frontend/dist.
@@ -25,6 +27,17 @@
 
 [[redirects]]
   from = "/survey/*"
+  to = "/portal.html"
+  status = 200
+
+# Public client feedback (anyone, no sign-in).
+[[redirects]]
+  from = "/feedback"
+  to = "/portal.html"
+  status = 200
+
+[[redirects]]
+  from = "/feedback/*"
   to = "/portal.html"
   status = 200
 
@@ -109,6 +122,34 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     # Invitation links carry a personal token: never send it to other sites.
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    X-Robots-Tag = "noindex, nofollow"
+    Content-Security-Policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+
+# Main website's Employee page (staff only after Google sign-in): never framed, cached
+# or indexed. Its content-security policy is the main website's (report-only) above.
+[[headers]]
+  for = "/employee"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Cache-Control = "no-store"
+    X-Robots-Tag = "noindex, nofollow"
+    Referrer-Policy = "same-origin"
+
+[[headers]]
+  for = "/employee/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Cache-Control = "no-store"
+    X-Robots-Tag = "noindex, nofollow"
+    Referrer-Policy = "same-origin"
+
+[[headers]]
+  for = "/feedback"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
     Referrer-Policy = "no-referrer"
     Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
     X-Robots-Tag = "noindex, nofollow"

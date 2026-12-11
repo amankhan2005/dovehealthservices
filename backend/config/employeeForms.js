@@ -1,6 +1,6 @@
-// Employee-area forms. Served only by POST /api/employee/access after the
-// shared employee password has been verified on the server — they are no
-// longer shipped in the public website's JavaScript.
+// Employee-area forms (with QR codes on the website's /employee page). Served only
+// to a signed-in employee — Google sign-in, company accounts only — by
+// GET /api/survey/employee/resources. Never shipped in the public JavaScript.
 // Add or reorder entries here; the Employee page renders whatever is listed.
 export const EMPLOYEE_FORMS = [
   {

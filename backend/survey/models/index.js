@@ -11,3 +11,8 @@ export { default as AuditLog } from "./AuditLog.js";
 export { default as SchedulerStatus } from "./SchedulerStatus.js";
 export { default as Suppression } from "./Suppression.js";
 export { default as LinkDelivery } from "./LinkDelivery.js";
+export { default as EmployeeAccount } from "./EmployeeAccount.js";
+export { default as EmployeeSession } from "./EmployeeSession.js";
+export { default as EmployeeForm, FORM_RECURRENCE, FORM_KINDS, QUESTION_SETS } from "./EmployeeForm.js";
+export { default as EmployeeFormState } from "./EmployeeFormState.js";
+export { default as EmployeeSubmission } from "./EmployeeSubmission.js";
