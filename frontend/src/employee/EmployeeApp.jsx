@@ -368,14 +368,16 @@ export default function EmployeeApp() {
 
   const signedIn = state.status === "signed-in";
 
-  // Just signed in with Google (?signed_in=1): greet once with the verified identity, then
-  // drop the flag from the address so a refresh or bookmark doesn't greet again.
+  // Just signed in with Google (?signed_in=1): say "Welcome, <first name>!" once, using the
+  // first name from the verified Google identity (/me), then drop the flag from the address
+  // so a refresh, bookmark or navigation doesn't greet again.
   const justSignedIn = params.get("signed_in") === "1";
   useEffect(() => {
     if (!justSignedIn || state.status === "loading") return;
     if (signedIn && !greeted.current) {
       greeted.current = true;
-      notify({ title: `Signed in as ${state.employee.displayName || state.employee.name}`, detail: state.employee.email });
+      const first = state.employee.givenName || String(state.employee.name || "").trim().split(/\s+/)[0];
+      notify({ title: first ? `Welcome, ${first}!` : "Welcome!" });
     }
     const next = new URLSearchParams(params);
     next.delete("signed_in");

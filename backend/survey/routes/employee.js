@@ -12,6 +12,7 @@ import multer from "multer";
 import { ah, cleanText, HttpError, notFound, parse } from "../lib/http.js";
 import {
   displayName,
+  googleFirstName,
   loadOwnAccount,
   openOwnPhoto,
   photoUrl,
@@ -178,7 +179,8 @@ router.get(
     res.json({
       ok: true,
       // name: the verified Google name; displayName: My Profile's name when set.
-      employee: { name: account.name, displayName: displayName(account), email: decrypt(account.emailEnc), photoUrl: photoUrl(account) },
+      // givenName: Google's verified first name, for the one-time welcome after sign-in.
+      employee: { name: account.name, givenName: googleFirstName(account), displayName: displayName(account), email: decrypt(account.emailEnc), photoUrl: photoUrl(account) },
       csrfToken: employeeCsrfToken(req.employeeSession),
       sessionExpiresAt: req.employeeSession.expiresAt,
     });

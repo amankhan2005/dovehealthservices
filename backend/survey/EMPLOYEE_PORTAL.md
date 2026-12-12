@@ -31,8 +31,8 @@ Employee sign-in (all on employee.dovehealthservices.com):
       domain and the Workspace "hd" claim.
       It revokes any session the browser already had, issues a new session cookie,
       and sends a 303 to https://employee.dovehealthservices.com/?signed_in=1 (or /?error=<reason>).
-      signed_in=1 carries no identity: the page shows a short "Signed in as <name> · <email>"
-      toast once, using /me, then removes the flag from the address.
+      signed_in=1 carries no identity: the page shows a short "Welcome, <first name>!" toast
+      once (Google's verified given_name, from /me), then removes the flag from the address.
 ```
 
 ### Authentication and sessions

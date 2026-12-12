@@ -128,7 +128,7 @@ describe("Google sign-in", () => {
   });
 
   test("a verified company account signs in and gets a secure session", async () => {
-    const who = staff({ name: "Jamie Rivera" });
+    const who = staff({ name: "Jamie Rivera", given_name: "Jamie", family_name: "Rivera" });
     const r = await googleSignIn(who);
     assert.equal(r.res.status, 303);
     assert.equal(r.location, "https://employee.site.test/?signed_in=1");
@@ -141,6 +141,7 @@ describe("Google sign-in", () => {
     assert.ok(!/Domain=/i.test(c), "host-only cookie");
     assert.ok(cookieValue(r.res, EMPLOYEE_OAUTH_COOKIE) === "", "the one-time OAuth cookie is cleared");
     assert.equal(r.me.employee.name, "Jamie Rivera");
+    assert.equal(r.me.employee.givenName, "Jamie", "Google's verified first name, for the welcome toast");
     assert.equal(r.me.employee.email, who.email);
     assert.ok(r.me.csrfToken);
     const account = await EmployeeAccount.findOne({ googleSub: who.sub }).select("+emailEnc").lean();

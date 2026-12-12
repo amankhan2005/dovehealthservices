@@ -85,6 +85,12 @@ function splitName(name = "") {
 export const photoUrl = (account) =>
   account.profile?.photo?.fileId ? `/api/survey/employee/profile/photo?v=${new Date(account.profile.photo.updatedAt || 0).getTime()}` : null;
 
+// First name from the verified Google identity (given_name saved at sign-in), never from
+// the employee's own profile edits. Used for the "Welcome, <name>!" greeting.
+export function googleFirstName(account) {
+  return account.googleGivenName || splitName(account.name).first;
+}
+
 export function displayName(account) {
   const p = account.profile || {};
   return [p.firstName, p.lastName].filter(Boolean).join(" ") || account.name;
