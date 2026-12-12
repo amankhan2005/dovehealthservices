@@ -12,7 +12,8 @@
     "survey:gen-secrets": "node survey/scripts/gen-secrets.js",
     "survey:seed-demo": "node survey/scripts/seed-demo.js",
     "survey:tick": "node survey/scripts/tick.js",
-    "survey:reset-admin-2fa": "node survey/scripts/reset-admin-2fa.js"
+    "survey:reset-admin-2fa": "node survey/scripts/reset-admin-2fa.js",
+    "appointments:import-enquiries": "node survey/scripts/import-enquiries.js"
   },
   "keywords": [],
   "author": "Zenithcare Service",

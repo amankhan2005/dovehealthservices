@@ -46,19 +46,21 @@ export function transportName() {
   return config.emailTransport;
 }
 
-export async function sendEmail({ to, subject, html, text, idempotencyKey, tags = [], debugLink }) {
+// `transport`, `from` and `replyTo` default to the survey settings; the website's
+// appointment emails pass their own (services/appointments.js).
+export async function sendEmail({ to, subject, html, text, idempotencyKey, tags = [], debugLink, transport = config.emailTransport, from = config.emailFrom, replyTo = config.emailReplyTo }) {
   if (!to || !subject || (!html && !text)) {
     throw new EmailError("Email is missing a recipient, subject or body.", { retryable: false });
   }
 
-  if (config.emailTransport === "memory") {
+  if (transport === "memory") {
     if (testHook) await testHook({ to, subject });
     const id = `mem_${crypto.randomBytes(8).toString("hex")}`;
-    memoryOutbox.push({ id, to, subject, html, text, idempotencyKey, debugLink, at: new Date() });
+    memoryOutbox.push({ id, to, subject, html, text, idempotencyKey, debugLink, from, replyTo, at: new Date() });
     return { id };
   }
 
-  if (config.emailTransport === "log") {
+  if (transport === "log") {
     const id = `log_${crypto.randomBytes(8).toString("hex")}`;
     const link = !config.isProduction && debugLink ? ` link=${debugLink}` : "";
     console.log(`[survey-email:log] NOT SENT (log transport) to=${maskEmail(to)} subject="${subject}"${link}`);
@@ -71,12 +73,12 @@ export async function sendEmail({ to, subject, html, text, idempotencyKey, tags 
   try {
     result = await resendClient.emails.send(
       {
-        from: config.emailFrom,
+        from,
         to: [to],
         subject,
         html,
         text,
-        replyTo: config.emailReplyTo || undefined,
+        replyTo: replyTo || undefined,
         tags: tags.map(({ name, value }) => ({ name, value: String(value).replace(/[^A-Za-z0-9_-]/g, "_") })),
       },
       idempotencyKey ? { idempotencyKey } : undefined

@@ -69,6 +69,18 @@ export const config = {
   resendApiKey: env.RESEND_API_KEY || "",
   resendWebhookSecret: env.RESEND_WEBHOOK_SECRET || "",
 
+  // Website appointment requests (Book an Appointment page and the home page card).
+  appointments: {
+    // Customer confirmation + team notification emails. Same provider and sender as the
+    // website's other emails (RESEND_API_KEY, EMAIL_FROM). Default: real delivery in
+    // production when RESEND_API_KEY is set, otherwise log only (nothing is sent).
+    // APPOINTMENT_EMAIL_TRANSPORT=log|memory|resend overrides it.
+    emailTransport: (env.APPOINTMENT_EMAIL_TRANSPORT || (isProduction && env.RESEND_API_KEY ? "resend" : "log")).toLowerCase(),
+    emailFrom: env.EMAIL_FROM || "onboarding@resend.dev",
+    // Dates and times in the dashboard, emails and "not in the past" checks.
+    timeZone: env.SURVEY_TIMEZONE || "America/New_York",
+  },
+
   // Scheduler
   schedulerEnabled: bool(env.SURVEY_SCHEDULER_ENABLED, true),
   schedulerIntervalMs: int(env.SURVEY_SCHEDULER_INTERVAL_MS, 60_000),
@@ -186,6 +198,12 @@ export function validateConfig() {
   }
   if (config.proxySecret && config.proxySecret.length < 32) {
     problems.push("SURVEY_PROXY_SECRET must be at least 32 characters (generate it with npm run survey:gen-secrets).");
+  }
+  if (!["log", "memory", "resend"].includes(config.appointments.emailTransport)) {
+    problems.push("APPOINTMENT_EMAIL_TRANSPORT must be one of: log, memory, resend.");
+  }
+  if (config.appointments.emailTransport === "resend" && !config.resendApiKey) {
+    problems.push("RESEND_API_KEY is required when APPOINTMENT_EMAIL_TRANSPORT=resend.");
   }
   if (!["log", "memory", "resend"].includes(config.emailTransport)) {
     problems.push("SURVEY_EMAIL_TRANSPORT must be one of: log, memory, resend.");

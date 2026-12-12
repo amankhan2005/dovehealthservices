@@ -1,14 +1,21 @@
 // Appointment enquiries: the public "Book an Appointment" form's records, shown to the Super
 // Admin only (masked in lists, audited when opened or when their status changes).
-import { startTestServer } from "./helpers.js";
+import { formProof, startTestServer } from "./helpers.js";
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import Appointment from "../../models/appointment.models.js";
 import { AuditLog } from "../models/index.js";
+import { todayIn } from "../services/appointments.js";
+
+// Preferred dates relative to today (the form refuses past dates).
+const inDays = (n) => {
+  const [y, m, d] = todayIn().split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+};
 
 let t;
 let admin;
-const book = (body) => t.api("POST", "/api/appointment", { body });
+const book = (body) => t.api("POST", "/api/appointment", { body: { ...formProof("book"), ...body } });
 const list = (qs = "") => t.api("GET", `/api/survey/admin/appointments${qs}`, { token: admin });
 
 before(async () => {
@@ -16,12 +23,12 @@ before(async () => {
   admin = await t.signInAdmin();
   // Real submissions through the public form (no email is sent: RESEND_API_KEY is empty in tests).
   for (const [name, email, phone, service, date] of [
-    ["Jordan Avery", "jordan.avery@example.org", "410-555-0101", "OMHC Services", "2027-01-15"],
-    ["Morgan Lee", "morgan.lee@example.org", "410-555-0102", "PRP Program", "2027-01-20"],
-    ["Riley Chen", "riley.chen@example.org", "443-555-0103", "Family Counseling", ""],
+    ["Jordan Avery", "jordan.avery@example.org", "410-555-0101", "OMHC Services", inDays(30)],
+    ["Morgan Lee", "morgan.lee@example.org", "410-555-0102", "PRP Program", inDays(35)],
+    ["Riley Chen", "riley.chen@example.org", "443-555-0103", "Family Counseling", inDays(3)],
   ]) {
     const res = await book({ name, email, phone, service, date, message: `Hello from ${name}` });
-    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.equal(res.status, 201, JSON.stringify(res.data));
   }
   // A booking saved before statuses existed (no status field).
   await Appointment.collection.insertOne({ name: "Legacy Booker", email: "legacy.booker@example.org", phone: "4105550199", service: "Personal Counseling", date: "2026-11-02", message: "Old request", createdAt: new Date("2026-11-01T10:00:00Z"), updatedAt: new Date("2026-11-01T10:00:00Z") });
@@ -55,7 +62,7 @@ describe("listing, search and filters", () => {
     assert.equal(jordan.email, "jor***@example.org");
     assert.match(jordan.phone, /\*\*\*.*0101$/);
     assert.equal(jordan.service, "OMHC Services");
-    assert.equal(jordan.preferredDate, "2027-01-15");
+    assert.equal(jordan.preferredDate, inDays(30));
     assert.equal(jordan.status, "new");
     const raw = JSON.stringify(res.data);
     for (const full of ["jordan.avery@example.org", "410-555-0101", "Hello from"]) assert.ok(!raw.includes(full), `list leaked ${full}`);
@@ -115,7 +122,7 @@ describe("detail and status", () => {
   });
 
   test("the public booking form still works, and new bookings start as new", async () => {
-    assert.equal((await book({ name: "Casey Park", email: "casey.park@example.org", phone: "410-555-0177", service: "PRP Program", date: "2027-02-01", message: "Afternoons please" })).status, 200);
+    assert.equal((await book({ name: "Casey Park", email: "casey.park@example.org", phone: "410-555-0177", service: "PRP Program", date: inDays(60), message: "Afternoons please" })).status, 201);
     assert.equal((await book({ name: "No Phone" })).status, 400, "required fields still enforced");
     const doc = await Appointment.findOne({ email: "casey.park@example.org" }).lean();
     assert.equal(doc.status, "new");

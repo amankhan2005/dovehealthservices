@@ -6,6 +6,8 @@ process.env.SURVEY_JWT_SECRET = crypto.randomBytes(48).toString("hex");
 process.env.SURVEY_DATA_ENCRYPTION_KEY = crypto.randomBytes(32).toString("base64");
 process.env.SURVEY_DATA_HASH_KEY = crypto.randomBytes(32).toString("base64");
 process.env.SURVEY_EMAIL_TRANSPORT = "memory";
+// Website appointment emails are captured in memory too (never sent).
+process.env.APPOINTMENT_EMAIL_TRANSPORT = "memory";
 process.env.SURVEY_SCHEDULER_ENABLED = "false";
 process.env.SURVEY_PUBLIC_URL = "https://site.test/survey";
 process.env.RESEND_WEBHOOK_SECRET = `whsec_${crypto.randomBytes(24).toString("base64")}`;
@@ -32,6 +34,14 @@ const { SESSION_COOKIE } = await import("../config.js");
 const { default: mongoose } = await import("mongoose");
 const { createApp } = await import("../../app.js");
 const { initSurvey } = await import("../index.js");
+const { issueFormToken } = await import("../services/spamGuard.js");
+
+// What the website's forms send with a request (a form token fetched a minute earlier and the
+// right answer to its security question). Tests of direct API calls simply leave it out.
+export function formProof(form = "book", { issuedMsAgo = 60_000 } = {}) {
+  const { token, challenge } = issueFormToken({ form, now: new Date(Date.now() - issuedMsAgo) });
+  return { formToken: token, captchaAnswer: String(challenge.op === "+" ? challenge.a + challenge.b : challenge.a - challenge.b) };
+}
 
 export async function startTestServer() {
   const mongo = await MongoMemoryServer.create(

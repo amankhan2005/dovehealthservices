@@ -8,6 +8,7 @@
 
 import { config } from "../config.js";
 import { AuditLog, Response, SchedulerStatus } from "../models/index.js";
+import { runAppointmentMaintenance } from "./appointments.js";
 import { deliverPending, finaliseRuns, processDueCampaigns, WORKER_ID } from "./campaigns.js";
 
 let timer = null;
@@ -17,6 +18,9 @@ let lastRetentionRun = 0;
 async function applyRetention() {
   if (Date.now() - lastRetentionRun < 3600_000) return;
   lastRetentionRun = Date.now();
+  // Website appointment enquiries: Trash older than 7 days, interrupted confirmation emails
+  // (the web server also runs this itself; running both is harmless).
+  await runAppointmentMaintenance();
   if (config.responseRetentionDays > 0) {
     const cutoff = new Date(Date.now() - config.responseRetentionDays * 86_400_000);
     const { deletedCount } = await Response.deleteMany({ submittedAt: { $lt: cutoff } });

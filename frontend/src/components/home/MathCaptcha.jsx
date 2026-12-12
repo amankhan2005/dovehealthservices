@@ -17,23 +17,43 @@ const generate = () => {
   return { a, b, op: isAdd ? "+" : "−", answer: isAdd ? a + b : a - b };
 };
 
-const MathCaptcha = forwardRef(({ onValidChange, className = "" }, ref) => {
-  const [challenge, setChallenge] = useState(generate);
+// `serverChallenge` ({ a, b, op }) — the question issued with the form's security token, so the
+// answer is also checked on the server. Without it (e.g. the token request failed) a local
+// question is used. `onRefresh` asks the parent for a new server question; `onAnswerChange`
+// passes the typed answer up so it can be sent with the form.
+const MathCaptcha = forwardRef(({ onValidChange, onAnswerChange, serverChallenge, onRefresh, className = "" }, ref) => {
+  const [localChallenge, setChallenge] = useState(generate);
   const [value, setValue] = useState("");
   const [touched, setTouched] = useState(false);
+  const challenge = serverChallenge
+    ? {
+        a: serverChallenge.a,
+        b: serverChallenge.b,
+        op: serverChallenge.op === "+" ? "+" : "−",
+        answer: serverChallenge.op === "+" ? serverChallenge.a + serverChallenge.b : serverChallenge.a - serverChallenge.b,
+      }
+    : localChallenge;
 
   const isValid = value.trim() !== "" && Number(value) === challenge.answer;
 
   const cbRef = useRef(onValidChange);
+  const answerRef = useRef(onAnswerChange);
+  const refreshRef = useRef(onRefresh);
   useEffect(() => {
     cbRef.current = onValidChange;
+    answerRef.current = onAnswerChange;
+    refreshRef.current = onRefresh;
   });
   useEffect(() => {
     cbRef.current?.(isValid);
   }, [isValid]);
+  useEffect(() => {
+    answerRef.current?.(value);
+  }, [value]);
 
   const regenerate = useCallback(() => {
-    setChallenge(generate());
+    if (refreshRef.current) refreshRef.current();
+    else setChallenge(generate());
     setValue("");
     setTouched(false);
   }, []);

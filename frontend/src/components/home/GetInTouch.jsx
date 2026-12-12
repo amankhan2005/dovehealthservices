@@ -3,6 +3,22 @@ import { useRef, useState } from "react";
 import { Mail, MapPin, Phone, Send, CheckCircle2, AlertCircle } from "lucide-react";
 import MathCaptcha from "./MathCaptcha.jsx";
 import ArrowIcon from "../ui/ArrowIcon";
+import { clean, newIdempotencyKey, validateField } from "../../lib/appointmentForm.js";
+import { HONEYPOT_FIELD, honeypotStyle, useFormToken } from "../../lib/formToken.js";
+
+// Same rules as the server (POST /api/enquiry): name, email, phone and a message.
+const GI_FIELDS = ["name", "email", "phone", "message"];
+function giErrors(values) {
+  const e = {};
+  for (const f of ["name", "email", "phone"]) {
+    const m = validateField(f, values);
+    if (m) e[f] = m;
+  }
+  const msg = (values.message || "").trim();
+  if (!msg) e.message = "Please tell us how we can help.";
+  else if (msg.length > 2000) e.message = "Please keep your message under 2,000 characters.";
+  return e;
+}
 
 const CONTACT_CSS = `
   .home-contact__grid { align-items: start; }
@@ -97,40 +113,72 @@ export default function GetInTouch() {
 
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("idle");
+  const [errors, setErrors] = useState({});
+  const [errorText, setErrorText] = useState("");
+  const keyRef = useRef(newIdempotencyKey());
   const captchaRef = useRef(null);
   const [captchaOk, setCaptchaOk] = useState(false);
+  const [captchaAnswer, setCaptchaAnswer] = useState("");
+  const [honeypot, setHoneypot] = useState("");
+  const formToken = useFormToken(API_BASE, "enquiry");
 
   function handleChange(e) {
-    setForm({
-      ...form,
-      [e.target.name]: e.target.value,
-    });
+    const next = { ...form, [e.target.name]: e.target.value };
+    setForm(next);
+    if (errors[e.target.name]) setErrors(giErrors(next));
   }
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (loading || !captchaOk) return;
 
+    const errs = giErrors(form);
+    setErrors(errs);
+    if (Object.keys(errs).length) {
+      document.getElementById(`gi-${GI_FIELDS.find((f) => errs[f])}`)?.focus();
+      return;
+    }
+
     setLoading(true);
     setStatus("idle");
+    setErrorText("");
 
     try {
+      const { name, email, phone, message } = clean(form);
       const res = await fetch(`${API_BASE}/api/enquiry`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          name,
+          email,
+          phone,
+          message,
+          idempotencyKey: keyRef.current,
+          formToken: formToken.token || undefined,
+          captchaAnswer,
+          [HONEYPOT_FIELD]: honeypot,
+        }),
       });
+      const data = await res.json().catch(() => null);
 
-      if (!res.ok) throw new Error("Request failed");
+      if (res.status === 400 && data?.errors) {
+        setErrors(data.errors);
+        setStatus("error");
+        setErrorText("Please check the highlighted fields.");
+        return;
+      }
+      if (!res.ok) throw new Error(data?.message || "Request failed");
 
+      // Saved on the server.
       setForm({ name: "", email: "", phone: "", message: "" });
+      setErrors({});
+      keyRef.current = newIdempotencyKey();
       setStatus("success");
       captchaRef.current?.regenerate();
       setCaptchaOk(false);
-    } catch (err) {
-      console.log(err);
+    } catch {
       setStatus("error");
     } finally {
       setLoading(false);
@@ -211,7 +259,14 @@ export default function GetInTouch() {
                 placeholder="Full name"
                 required
                 className="dh-input"
+                aria-invalid={errors.name ? "true" : undefined}
+                aria-describedby={errors.name ? "gi-name-err" : undefined}
               />
+              {errors.name && (
+                <p id="gi-name-err" className="dh-alert dh-alert--error" role="alert" style={{ padding: "6px 10px", fontSize: 13 }}>
+                  {errors.name}
+                </p>
+              )}
             </div>
 
             <div className="dh-form-row">
@@ -226,7 +281,14 @@ export default function GetInTouch() {
                   placeholder="Email address"
                   required
                   className="dh-input"
+                  aria-invalid={errors.email ? "true" : undefined}
+                  aria-describedby={errors.email ? "gi-email-err" : undefined}
                 />
+                {errors.email && (
+                  <p id="gi-email-err" className="dh-alert dh-alert--error" role="alert" style={{ padding: "6px 10px", fontSize: 13 }}>
+                    {errors.email}
+                  </p>
+                )}
               </div>
 
               <div className="dh-field">
@@ -238,8 +300,16 @@ export default function GetInTouch() {
                   onChange={handleChange}
                   type="tel"
                   placeholder="Phone number"
+                  required
                   className="dh-input"
+                  aria-invalid={errors.phone ? "true" : undefined}
+                  aria-describedby={errors.phone ? "gi-phone-err" : undefined}
                 />
+                {errors.phone && (
+                  <p id="gi-phone-err" className="dh-alert dh-alert--error" role="alert" style={{ padding: "6px 10px", fontSize: 13 }}>
+                    {errors.phone}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -252,12 +322,30 @@ export default function GetInTouch() {
                 onChange={handleChange}
                 placeholder="How can we help you?"
                 rows="4"
+                maxLength={2000}
+                required
                 className="dh-input"
+                aria-invalid={errors.message ? "true" : undefined}
+                aria-describedby={errors.message ? "gi-message-err" : undefined}
               />
+              {errors.message && (
+                <p id="gi-message-err" className="dh-alert dh-alert--error" role="alert" style={{ padding: "6px 10px", fontSize: 13 }}>
+                  {errors.message}
+                </p>
+              )}
+            </div>
+
+            {/* Honeypot: hidden from people; filled in only by bots. */}
+            <div style={honeypotStyle} aria-hidden="true">
+              <label htmlFor="gi-website">Website</label>
+              <input id="gi-website" name={HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} />
             </div>
 
             <MathCaptcha
               ref={captchaRef}
+              serverChallenge={formToken.challenge}
+              onRefresh={formToken.refresh}
+              onAnswerChange={setCaptchaAnswer}
               onValidChange={setCaptchaOk}
               className="dh-field"
             />
@@ -287,7 +375,7 @@ export default function GetInTouch() {
             {status === "error" && (
               <p className="dh-alert dh-alert--error" role="alert">
                 <AlertCircle size={16} />
-                Something went wrong. Please try again or call us directly.
+                {errorText || "Something went wrong. Please try again or call us directly."}
               </p>
             )}
           </form>

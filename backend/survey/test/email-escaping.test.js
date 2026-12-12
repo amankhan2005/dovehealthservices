@@ -6,7 +6,7 @@
 // No email leaves this machine: the Resend SDK is pointed at a local capture server
 // (RESEND_BASE_URL), the key is a dummy, and any fetch to a non-local host fails the test.
 import { TEMP_CWD } from "./use-temp-cwd.js";
-import { startTestServer } from "./helpers.js";
+import { formProof, startTestServer } from "./helpers.js";
 import { after, before, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,6 +15,8 @@ import path from "node:path";
 import Appointment from "../../models/appointment.models.js";
 import Enquiry from "../../models/Enquiry.models.js";
 import { escapeHtml, escapeMultiline } from "../../utils/escapeHtml.js";
+import { memoryOutbox } from "../services/mailer.js";
+import { todayIn } from "../services/appointments.js";
 
 // ---- local mail capture (stands in for api.resend.com) ----
 const sent = [];
@@ -88,49 +90,66 @@ describe("escape helpers", () => {
   });
 });
 
+// Appointment requests (both forms) are validated first: markup in the name, phone,
+// service or date is refused outright, so nothing is saved or emailed. Free text that is
+// accepted (the message, apostrophes in names) is escaped in every email. These emails go
+// through the appointment mailer's memory transport (helpers.js) — never sent.
+const inDays = (n) => {
+  const [y, m, d] = todayIn().split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
+};
+const outboxTo = (addr) => memoryOutbox.filter((m) => m.to === addr);
+
 describe("Book an Appointment emails", () => {
-  test("hostile input is escaped in both emails; the template's formatting is kept", async () => {
+  test("markup in name, phone, service or date is refused: nothing is saved or emailed", async () => {
+    memoryOutbox.length = 0;
     const res = await t.api("POST", "/api/appointment", { body: { name: NAME, email: EMAIL, phone: PHONE, service: SERVICE, date: DATE, message: MESSAGE } });
-    assert.equal(res.status, 200);
-    const admin = to("admin@test.invalid");
-    const visitor = to(EMAIL);
-    assert.ok(admin && visitor, "both emails reach the (local) mailer");
-    assertNoInjectedMarkup(admin.html, "admin email");
-    assertNoInjectedMarkup(visitor.html, "visitor email");
-    assert.ok(admin.html.includes("<h2>New Appointment Request</h2>"), "template heading still HTML");
-    assert.ok(admin.html.includes(`<p>Name: ${NAME_ESC}</p>`));
-    assert.ok(admin.html.includes("<p>Phone: &lt;img src=x onerror=alert(1)&gt;410-555-0142</p>"));
-    assert.ok(admin.html.includes("<p>Service: &lt;b&gt;PRP Program&lt;/b&gt;</p>"));
-    assert.ok(admin.html.includes("<p>Date: &quot;&gt;&lt;svg onload=alert(1)&gt;</p>"));
-    assert.ok(admin.html.includes(`<p>Message: ${MESSAGE_ESC}</p>`), "message escaped, line break kept");
-    assert.ok(visitor.html.includes(`<h2>Dear ${NAME_ESC}</h2>`));
-    assert.equal(admin.subject, "New Appointment Booked");
+    assert.equal(res.status, 400);
+    assert.deepEqual(Object.keys(res.data.errors).sort(), ["date", "name", "phone", "service"]);
+    assert.equal(await Appointment.countDocuments({ email: EMAIL }), 0);
+    assert.equal(memoryOutbox.length, 0);
   });
 
-  test("the visitor's content is stored exactly as typed, and plain input reads naturally", async () => {
+  test("accepted free text is escaped in both emails; the template's formatting is kept", async () => {
+    memoryOutbox.length = 0;
+    const date = inDays(20);
+    const res = await t.api("POST", "/api/appointment", { body: { ...formProof("book"), name: "Seán O'Brien-Smith", email: EMAIL, phone: "410-555-0142", service: "PRP Program", date, time: "morning", message: MESSAGE } });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    const [admin] = outboxTo("admin@test.invalid");
+    const [visitor] = outboxTo(EMAIL);
+    assert.ok(admin && visitor, "both emails reach the (memory) mailer");
+    for (const [html, label] of [[admin.html, "admin"], [visitor.html, "visitor"]]) {
+      assert.ok(!html.includes('<a href="https://evil.example'), `${label}: raw link from the message`);
+      assert.ok(html.includes(MESSAGE_ESC), `${label}: message escaped, line break kept`);
+      assert.ok(html.includes("Seán O&#39;Brien-Smith"), `${label}: name escaped`);
+    }
+    assert.ok(admin.html.includes("<h2>New Appointment Request</h2>"), "template heading still HTML");
+    assert.ok(admin.html.includes("<p>Service: PRP Program</p>"));
+    assert.ok(admin.html.includes(`<p>Date: ${date}</p>`));
+    assert.equal(admin.subject, "New Appointment Booked");
+    assert.equal(admin.replyTo, EMAIL);
     const saved = await Appointment.findOne({ email: EMAIL }).lean();
-    assert.equal(saved.name, NAME);
-    assert.equal(saved.message, MESSAGE);
-    assert.equal((await t.api("POST", "/api/appointment", { body: { name: "Jordan Avery", email: "jordan@example.invalid", phone: "410-555-0101", service: "OMHC Services", date: "2027-01-15", message: "Mornings work best." } })).status, 200);
-    const html = to("admin@test.invalid").html;
-    for (const s of ["<p>Name: Jordan Avery</p>", "<p>Service: OMHC Services</p>", "<p>Date: 2027-01-15</p>", "<p>Message: Mornings work best.</p>"]) assert.ok(html.includes(s), s);
+    assert.equal(saved.message, MESSAGE, "the visitor's message is stored exactly as typed");
   });
 });
 
 describe("Get in Touch (enquiry) emails", () => {
-  test("hostile input is escaped in both emails; formatting and content are kept", async () => {
-    const res = await t.api("POST", "/api/enquiry", { body: { name: NAME, email: EMAIL, phone: PHONE, message: MESSAGE } });
-    assert.equal(res.status, 200);
-    const admin = to("admin@test.invalid");
-    const visitor = to(EMAIL);
-    assertNoInjectedMarkup(admin.html, "admin email");
-    assertNoInjectedMarkup(visitor.html, "visitor email");
+  test("markup in the name is refused; accepted text is escaped and saved with the other enquiries", async () => {
+    memoryOutbox.length = 0;
+    assert.equal((await t.api("POST", "/api/enquiry", { body: { name: NAME, email: "enq@example.invalid", phone: "410-555-0143", message: MESSAGE } })).status, 400);
+    assert.equal(memoryOutbox.length, 0);
+    const res = await t.api("POST", "/api/enquiry", { body: { ...formProof("enquiry"), name: "Ana D'Souza", email: "enq@example.invalid", phone: "410-555-0143", message: MESSAGE } });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    const [admin] = outboxTo("admin@test.invalid");
+    const [visitor] = outboxTo("enq@example.invalid");
     assert.ok(admin.html.includes("<h2>New Enquiry Received</h2>"));
-    assert.ok(admin.html.includes(`<p><b>Name:</b> ${NAME_ESC}</p>`), "label bold tags kept, value escaped");
+    assert.ok(admin.html.includes("<p><b>Name:</b> Ana D&#39;Souza</p>"), "label bold tags kept, value escaped");
     assert.ok(admin.html.includes(`<p><b>Message:</b> ${MESSAGE_ESC}</p>`));
-    assert.ok(visitor.html.includes(`<p>Dear ${NAME_ESC},</p>`));
-    const saved = await Enquiry.findOne({ email: EMAIL }).lean();
+    assert.ok(visitor.html.includes(MESSAGE_ESC) && !visitor.html.includes('<a href="https://evil.example'));
+    const saved = await Appointment.findOne({ email: "enq@example.invalid" }).lean();
     assert.equal(saved.message, MESSAGE, "stored unchanged");
+    assert.equal(saved.source, "website_enquiry");
+    assert.equal(await Enquiry.countDocuments({}), 0, "no longer written to the old collection");
   });
 });
 

@@ -6,6 +6,7 @@ dotenv.config();
 const { default: mongoose } = await import("mongoose");
 const { createApp } = await import("./app.js");
 const { initSurvey, stopScheduler } = await import("./survey/index.js");
+const { startAppointmentMaintenance } = await import("./survey/services/appointments.js");
 
 const app = createApp();
 
@@ -28,6 +29,9 @@ async function startServer() {
       console.log("✅ MongoDB Connected");
       // Survey defaults + background scheduler (SURVEY_SCHEDULER_ENABLED=false to run it in a separate worker).
       await initSurvey();
+      // Appointment enquiries: removes Trash older than 7 days and retries interrupted
+      // confirmation emails — at start-up (catching up after downtime) and every hour.
+      startAppointmentMaintenance();
     }
 
     app.listen(PORT, () => {

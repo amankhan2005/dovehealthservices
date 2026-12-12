@@ -146,6 +146,50 @@ email (a short reason is required) and exporting with full contacts are recorded
 - **Log mode:** with `SURVEY_EMAIL_TRANSPORT=log` nothing is sent; sends are recorded as
   **Not sent** and the dashboard shows a banner.
 
+## 4c. Appointment enquiries (dashboard → Appointments)
+
+- **Sources:** the website's Book an Appointment page (`POST /api/appointment`) and the home-page
+  "Request an appointment" form (`POST /api/enquiry`). Both are validated on the server (same rules
+  as the forms) and saved in the `appointments` collection with `source` = `book_appointment` /
+  `website_enquiry`. Invalid requests are rejected with `400 VALIDATION_FAILED` and per-field
+  `errors`; nothing is saved or emailed. Status, timestamps and email fields can't be set by the
+  client. A client-generated `idempotencyKey` and a 10-minute duplicate check stop double submits.
+- **Dates:** "Received" is the server's `createdAt` (an instant, shown in `SURVEY_TIMEZONE`, ET by
+  default). "Requested appointment" is the calendar date (`YYYY-MM-DD`) plus an optional
+  morning/afternoon/evening preference the client chose. It's never converted through UTC.
+  The *Received from/to* filters use midnight in the same time zone.
+- **Customer confirmation email:** sent after the enquiry is saved (branded; says the team will
+  review the request and get in touch; doesn't confirm an appointment). Its status (`pending`,
+  `sending`, `sent`, `failed`, `skipped` in log mode) and attempts are stored on the enquiry and
+  shown in the dashboard. *Retry email* resends without creating a new enquiry; the scheduler retries
+  `pending` sends up to 3 attempts. A failed email never removes the enquiry. Transport:
+  `APPOINTMENT_EMAIL_TRANSPORT` (optional, see `.env.example`); sender `EMAIL_FROM`.
+- **Trash:** *Move to Trash* is a soft delete (all data kept). Trashed enquiries are hidden from
+  the active list, counts and the dashboard. They're deleted permanently **7 days after the
+  deletion time** (`purgeAt`) by a MongoDB TTL index plus an hourly server sweep, which also runs
+  at start-up and in `npm run survey:tick`. *Restore* clears `purgeAt`; deleting again starts a new
+  7 days. *Delete permanently* (Trash only) asks twice and needs the admin's password.
+- **Spam protection (server-side, `services/spamGuard.js`):** both forms fetch
+  `GET /api/appointment/form-token` (a security question + a signed, single-use token; key derived
+  from `SURVEY_DATA_HASH_KEY`, no new secret) and send a hidden honeypot field. The server scores each
+  valid submission from several signals: honeypot filled, wrong answer, forged/expired/reused token,
+  sent < 3 s after the form loaded, random-character message, same email with a different name and
+  phone within 10 minutes, bursts from one network or of random-text messages, repeat of a known spam
+  message (a missing token alone is a weak signal, so cached pages aren't blocked). Score ≥ 4 →
+  **Spam**; 2–3.9 → **Needs review** (stays in Active, flagged); below 2 → normal. No single signal
+  reaches 4. Nothing is discarded: every valid submission is saved and answered the same way. Spam
+  and "needs review" get no confirmation email (status `held`); spam doesn't notify the team either.
+- **Spam section:** dashboard → Appointment Enquiries → *Spam* (separate from Active, Trash and all
+  counts). Shows why each enquiry was flagged and whether automatically or by an admin. *Mark as
+  spam* / *Not spam* are audit-logged; *Not spam* returns it to Active unchanged and sends a held
+  confirmation email once. Spam is never deleted automatically; *Move to Trash* applies the usual
+  7 days, and restoring from Trash returns it to Spam.
+- **Older home-page enquiries** saved in the `enquiries` collection before this change are copied in
+  and classified (originals untouched, idempotent, original received times kept):
+  `npm run appointments:import-enquiries` (dry run) then `-- --apply`. Bookings saved before spam
+  protection can be classified the same way: `-- --bookings` (dry run) then `-- --bookings --apply`.
+  Deploy the new backend first (it creates the indexes), then run the import.
+
 ## 5. Email provider (Resend)
 
 Resend was already integrated in this codebase, so it is used here as well. SendGrid is not wired.

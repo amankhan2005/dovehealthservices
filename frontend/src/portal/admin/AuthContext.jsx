@@ -41,7 +41,7 @@ function ReauthDialog({ request, onDone }) {
 
   return (
     <Modal open={!!request} onClose={() => onDone(null)} size="sm" title="Confirm your password"
-      description="Showing or exporting full contact details and changing admin accounts need your password each time."
+      description="Showing or exporting full contact details, permanently deleting records and changing admin accounts need your password each time."
       footer={<><Button variant="secondary" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" form="reauth-form" loading={busy}><LockKeyhole className="size-4" /> Confirm</Button></>}
     >
       <form id="reauth-form" onSubmit={submit} noValidate>
