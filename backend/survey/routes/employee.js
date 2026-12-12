@@ -8,7 +8,21 @@ import express from "express";
 import { z } from "zod";
 import { config, employeePortalProblems } from "../config.js";
 import { EmployeeAccount } from "../models/index.js";
-import { ah, cleanText, notFound, parse } from "../lib/http.js";
+import multer from "multer";
+import { ah, cleanText, HttpError, notFound, parse } from "../lib/http.js";
+import {
+  displayName,
+  loadOwnAccount,
+  openOwnPhoto,
+  photoUrl,
+  PHOTO_MAX_BYTES,
+  PHOTO_TYPES,
+  profileSchema,
+  profileView,
+  removePhoto,
+  savePhoto,
+  updateProfile,
+} from "../services/employeeProfiles.js";
 import { decrypt, emailIndex, encrypt, safeEqual } from "../lib/crypto.js";
 import { maskEmail } from "../lib/mask.js";
 import { checkCompanyIdentity } from "../lib/employeeIdentity.js";
@@ -131,6 +145,9 @@ router.get(
           emailMasked: maskEmail(identity.email),
           domain: identity.domain,
           lastLoginAt: now,
+          // Defaults for My Profile (the employee's own edits are stored separately).
+          googleGivenName: cleanText(claims.given_name || "", 60),
+          googleFamilyName: cleanText(claims.family_name || "", 60),
         },
         $setOnInsert: { googleSub: claims.sub, firstLoginAt: now, active: true },
       },
@@ -146,7 +163,8 @@ router.get(
     await revokeEmployeeSessionFromRequest(req);
     await startEmployeeSession(employee, req, res);
     await audit(req, "employee.login", { actor: asEmployee(employee), targetType: "employee", targetId: employee._id });
-    return res.redirect(303, portalUrl());
+    // signed_in=1 only asks the page to greet the employee once; it carries no identity.
+    return res.redirect(303, portalUrl("/?signed_in=1"));
   })
 );
 
@@ -159,10 +177,91 @@ router.get(
     const account = await EmployeeAccount.findById(req.employee._id).select("+emailEnc").lean();
     res.json({
       ok: true,
-      employee: { name: account.name, email: decrypt(account.emailEnc) },
+      // name: the verified Google name; displayName: My Profile's name when set.
+      employee: { name: account.name, displayName: displayName(account), email: decrypt(account.emailEnc), photoUrl: photoUrl(account) },
       csrfToken: employeeCsrfToken(req.employeeSession),
       sessionExpiresAt: req.employeeSession.expiresAt,
     });
+  })
+);
+
+// ---------------------------------------------------------------- My Profile
+// Always the signed-in employee's OWN profile: there is no id in these URLs, and the
+// account comes from the server-side session only.
+
+const photoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: PHOTO_MAX_BYTES, files: 1, fields: 0, parts: 1 },
+}).single("photo");
+
+function receivePhoto(req, res, next) {
+  photoUpload(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === "LIMIT_FILE_SIZE") return next(new HttpError(413, "Photos must be 2 MB or smaller.", { code: "PHOTO_TOO_LARGE" }));
+    return next(new HttpError(400, "Upload one image in the \"photo\" field.", { code: "BAD_UPLOAD" }));
+  });
+}
+
+router.get(
+  "/profile",
+  requireEmployee,
+  ah(async (req, res) => {
+    const account = await loadOwnAccount(req.employee._id);
+    res.set("Cache-Control", "no-store");
+    res.json({ ok: true, profile: profileView(account), limits: { photoMaxBytes: PHOTO_MAX_BYTES, photoTypes: PHOTO_TYPES } });
+  })
+);
+
+router.put(
+  "/profile",
+  requireEmployee,
+  ah(async (req, res) => {
+    const data = parse(profileSchema, req.body || {});
+    const account = await updateProfile(req.employee._id, data);
+    await audit(req, "employee.profile_updated", { actor: asEmployee(req.employee), targetType: "employee", targetId: req.employee._id });
+    res.json({ ok: true, profile: profileView(account) });
+  })
+);
+
+router.post(
+  "/profile/photo",
+  submitLimiter,
+  requireEmployee,
+  receivePhoto,
+  ah(async (req, res) => {
+    const account = await savePhoto(req.employee._id, req.file);
+    await audit(req, "employee.photo_updated", { actor: asEmployee(req.employee), targetType: "employee", targetId: req.employee._id });
+    res.status(201).json({ ok: true, profile: profileView(account) });
+  })
+);
+
+router.delete(
+  "/profile/photo",
+  requireEmployee,
+  ah(async (req, res) => {
+    const account = await removePhoto(req.employee._id);
+    res.json({ ok: true, profile: profileView(account) });
+  })
+);
+
+router.get(
+  "/profile/photo",
+  requireEmployee,
+  ah(async (req, res) => {
+    const photo = await openOwnPhoto(req.employee._id);
+    if (!photo) throw notFound("No profile photo.");
+    res.set({
+      "Content-Type": photo.file.metadata.contentType,
+      "Content-Length": String(photo.file.length),
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+      // Never cached: on a shared computer the next person to sign in must not be shown
+      // the previous employee's photo from the browser cache (same URL for everyone).
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    });
+    photo.stream.on("error", () => res.destroy());
+    photo.stream.pipe(res);
   })
 );
 

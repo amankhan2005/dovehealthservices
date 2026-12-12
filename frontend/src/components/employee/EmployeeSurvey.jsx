@@ -7,12 +7,16 @@ import { employeeApi, formatCalendarDate, formatInstant } from "./employeeApi";
 const answered = (v) => (Array.isArray(v) ? v.length > 0 : typeof v === "string" ? v.trim() !== "" : v !== undefined && v !== null);
 
 const CSS = `
-  /* Sticks under the site header, which is 76px tall once the page has scrolled. */
-  .esv-progress { position: sticky; top: 76px; z-index: 20; border-bottom: 1px solid var(--dh-line); background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(10px); }
+  /* Sticks under the portal's sticky header (its height is --ep-sticky-top). */
+  .esv-progress { position: sticky; top: var(--ep-sticky-top, 76px); z-index: 20; border-bottom: 1px solid var(--dh-line); background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(10px); }
   .esv-progress-inner { display: flex; align-items: center; gap: 14px; padding-block: 10px; }
   .esv-progress-bar { flex: 1; height: 6px; overflow: hidden; border-radius: 999px; background: var(--dh-line); }
   .esv-progress-bar > div { height: 100%; border-radius: inherit; background: var(--dh-brand); transition: width 0.5s var(--dh-ease-out); }
   .esv-progress-label { font-size: 13px; font-weight: 600; color: var(--dh-muted); white-space: nowrap; }
+  .esv-embedded .esv-progress { margin: 0 0 20px; border: 1px solid var(--dh-line); border-radius: var(--dh-radius); }
+  .esv-embedded .esv-progress-inner { padding-inline: 14px; }
+  .esv-embedded .esv-state { max-width: none; margin: 0; box-shadow: var(--dh-shadow-xs); }
+  .esv-embedded .esv-state h2 { font-size: clamp(1.4rem, 1.2rem + 0.8vw, 1.8rem); }
 
   .esv-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 28px; font-size: 14.5px; font-weight: 600; color: var(--dh-brand); text-decoration: none; }
   .esv-back:hover { text-decoration: underline; text-underline-offset: 4px; }
@@ -158,16 +162,20 @@ function Question({ q, index, value, onChange, error }) {
   );
 }
 
-function Back() {
-  return (
-    <Link to="/" className="esv-back">
-      <ArrowLeft size={16} aria-hidden="true" /> Back to the employee portal
-    </Link>
-  );
-}
+const DEFAULT_BACK = { to: "/", label: "Back to the employee portal" };
 
-/** A survey opened inside the employee portal (/survey, or /survey/:key for other forms). */
-export default function EmployeeSurvey({ formKey, onSessionEnded }) {
+/**
+ * A survey opened inside the employee portal (/survey, or /survey/:key for other forms).
+ * embedded: shown inside the portal's Feedback section (no page hero of its own).
+ * backTo: { to, label } for the back link, or null for none. onSubmitted: called after a
+ * successful submission (e.g. to refresh the history).
+ */
+export default function EmployeeSurvey({ formKey, onSessionEnded, embedded = false, backTo = DEFAULT_BACK, onSubmitted }) {
+  const back = backTo ? (
+    <Link to={backTo.to} className="esv-back">
+      <ArrowLeft size={16} aria-hidden="true" /> {backTo.label}
+    </Link>
+  ) : null;
   const [load, setLoad] = useState({ loading: true, error: null, data: null });
   const [answers, setAnswers] = useState({});
   const [comment, setComment] = useState("");
@@ -226,6 +234,7 @@ export default function EmployeeSurvey({ formKey, onSessionEnded }) {
         body: { answers: Object.fromEntries(Object.entries(answers).filter(([, v]) => answered(v))), comment, consent: true },
       });
       setDone(res);
+      onSubmitted?.(res);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       if (err.status === 401 || err.data?.code === "EMPLOYEE_DISABLED") return onSessionEnded(err.data?.code);
@@ -246,15 +255,21 @@ export default function EmployeeSurvey({ formKey, onSessionEnded }) {
       {form?.description || undefined}
     </PageHero>
   );
-  const wrap = (children) => (
-    <div className="employee-survey">
-      <style>{CSS}</style>
-      {hero}
-      <section className="dh-section dh-section--tight dh-section--paper">
-        <div className="dh-container dh-container--narrow">{children}</div>
-      </section>
-    </div>
-  );
+  const wrap = (children) =>
+    embedded ? (
+      <div className="employee-survey esv-embedded">
+        <style>{CSS}</style>
+        {children}
+      </div>
+    ) : (
+      <div className="employee-survey">
+        <style>{CSS}</style>
+        {hero}
+        <section className="dh-section dh-section--tight dh-section--paper">
+          <div className="dh-container dh-container--narrow">{children}</div>
+        </section>
+      </div>
+    );
 
   if (load.loading) {
     return wrap(
@@ -266,7 +281,7 @@ export default function EmployeeSurvey({ formKey, onSessionEnded }) {
   if (load.error) {
     return wrap(
       <>
-        <Back />
+        {back}
         <p className="esv-alert" role="alert">
           <AlertCircle size={16} aria-hidden="true" />
           {load.error.message}
@@ -290,7 +305,7 @@ export default function EmployeeSurvey({ formKey, onSessionEnded }) {
             You can submit the {form.name} again from <strong>{formatCalendarDate(done.form.nextEligibleDate)}</strong>.
           </p>
         )}
-        <Back />
+        {back}
       </div>
     );
   }
@@ -309,79 +324,95 @@ export default function EmployeeSurvey({ formKey, onSessionEnded }) {
             <strong>{formatCalendarDate(form.nextEligibleDate)}</strong> — in {form.daysUntilEligible} {form.daysUntilEligible === 1 ? "day" : "days"}.
           </p>
         )}
-        <Back />
+        {back}
       </div>
     );
   }
 
+  const progressBar = (
+    <div className="esv-progress">
+      <div className={`${embedded ? "" : "dh-container dh-container--narrow "}esv-progress-inner`}>
+        <div className="esv-progress-bar" role="progressbar" aria-label="Required questions answered" aria-valuemin={0} aria-valuemax={required.length} aria-valuenow={answeredCount}>
+          <div style={{ width: `${progress}%` }} />
+        </div>
+        <span className="esv-progress-label">
+          {answeredCount} of {required.length} answered
+        </span>
+      </div>
+    </div>
+  );
+  const content = (
+    <>
+      {back}
+      {embedded && progressBar}
+      <p className="esv-verified">
+        <LockKeyhole size={14} aria-hidden="true" /> Submitted with your verified Dove Health account
+      </p>
+      <form onSubmit={onSubmit} noValidate>
+        {questions.map((q, i) => (
+          <Question key={q.id} q={q} index={i + 1} value={answers[q.id]} onChange={(v) => setAnswer(q.id, v)} error={errors.answers?.[q.id]} />
+        ))}
+
+        <div className="esv-panel">
+          <label className="title" htmlFor="esv-comment">
+            Anything else you'd like to share? <span className="esv-q-help">(optional)</span>
+          </label>
+          <textarea id="esv-comment" className="dh-input" rows={4} maxLength={load.data.commentMaxLength || 3000} value={comment} onChange={(e) => setComment(e.target.value)} />
+        </div>
+
+        {sensitiveConcernsNotice && (
+          <p className="esv-notice">
+            <LifeBuoy size={17} aria-hidden="true" />
+            <span>{sensitiveConcernsNotice}</span>
+          </p>
+        )}
+
+        <div id="esv-consent" className={`esv-panel${errors.consent ? " has-error" : ""}`}>
+          {privacyNotice && <p className="esv-privacy">{privacyNotice}</p>}
+          <label className="esv-consent">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+            I have read the privacy notice.
+          </label>
+          {errors.consent && (
+            <p className="esv-field-error" role="alert">
+              <AlertCircle size={14} aria-hidden="true" />
+              {errors.consent}
+            </p>
+          )}
+        </div>
+
+        {submitError && !Object.keys(submitError.errors || {}).length && (
+          <p className="esv-alert" role="alert">
+            <AlertCircle size={16} aria-hidden="true" />
+            {submitError.message}
+          </p>
+        )}
+
+        <button type="submit" className="dh-btn dh-btn--primary esv-submit" disabled={submitting} aria-busy={submitting}>
+          {submitting ? "Sending…" : "Submit survey"}
+        </button>
+        <p className="esv-submit-note">
+          {form.recurrence === "once" ? "This survey can be submitted once." : `You can submit this survey once every ${form.cooldownDays} days.`}
+        </p>
+      </form>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div className="employee-survey esv-embedded">
+        <style>{CSS}</style>
+        {content}
+      </div>
+    );
+  }
   return (
     <div className="employee-survey">
       <style>{CSS}</style>
       {hero}
-      <div className="esv-progress">
-        <div className="dh-container dh-container--narrow esv-progress-inner">
-          <div className="esv-progress-bar" role="progressbar" aria-label="Required questions answered" aria-valuemin={0} aria-valuemax={required.length} aria-valuenow={answeredCount}>
-            <div style={{ width: `${progress}%` }} />
-          </div>
-          <span className="esv-progress-label">
-            {answeredCount} of {required.length} answered
-          </span>
-        </div>
-      </div>
+      {progressBar}
       <section className="dh-section dh-section--tight dh-section--paper">
-        <div className="dh-container dh-container--narrow">
-          <Back />
-          <p className="esv-verified">
-            <LockKeyhole size={14} aria-hidden="true" /> Submitted with your verified Dove Health account
-          </p>
-          <form onSubmit={onSubmit} noValidate>
-            {questions.map((q, i) => (
-              <Question key={q.id} q={q} index={i + 1} value={answers[q.id]} onChange={(v) => setAnswer(q.id, v)} error={errors.answers?.[q.id]} />
-            ))}
-
-            <div className="esv-panel">
-              <label className="title" htmlFor="esv-comment">
-                Anything else you'd like to share? <span className="esv-q-help">(optional)</span>
-              </label>
-              <textarea id="esv-comment" className="dh-input" rows={4} maxLength={load.data.commentMaxLength || 3000} value={comment} onChange={(e) => setComment(e.target.value)} />
-            </div>
-
-            {sensitiveConcernsNotice && (
-              <p className="esv-notice">
-                <LifeBuoy size={17} aria-hidden="true" />
-                <span>{sensitiveConcernsNotice}</span>
-              </p>
-            )}
-
-            <div id="esv-consent" className={`esv-panel${errors.consent ? " has-error" : ""}`}>
-              {privacyNotice && <p className="esv-privacy">{privacyNotice}</p>}
-              <label className="esv-consent">
-                <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-                I have read the privacy notice.
-              </label>
-              {errors.consent && (
-                <p className="esv-field-error" role="alert">
-                  <AlertCircle size={14} aria-hidden="true" />
-                  {errors.consent}
-                </p>
-              )}
-            </div>
-
-            {submitError && !Object.keys(submitError.errors || {}).length && (
-              <p className="esv-alert" role="alert">
-                <AlertCircle size={16} aria-hidden="true" />
-                {submitError.message}
-              </p>
-            )}
-
-            <button type="submit" className="dh-btn dh-btn--primary esv-submit" disabled={submitting} aria-busy={submitting}>
-              {submitting ? "Sending…" : "Submit survey"}
-            </button>
-            <p className="esv-submit-note">
-              {form.recurrence === "once" ? "This survey can be submitted once." : `You can submit this survey once every ${form.cooldownDays} days.`}
-            </p>
-          </form>
-        </div>
+        <div className="dh-container dh-container--narrow">{content}</div>
       </section>
     </div>
   );

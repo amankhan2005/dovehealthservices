@@ -23,17 +23,20 @@ export class EmployeeApiError extends Error {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// body: a plain object (sent as JSON) or FormData (a file upload; the browser sets the
+// multipart Content-Type and boundary itself).
 export async function employeeApi(path, { method = "GET", body } = {}) {
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
   const send = () =>
     fetch(`${ROOT}${path}`, {
       method,
       credentials: "same-origin",
       headers: {
         Accept: "application/json",
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(body !== undefined && !isForm ? { "Content-Type": "application/json" } : {}),
         ...(method !== "GET" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
   let res;
   try {

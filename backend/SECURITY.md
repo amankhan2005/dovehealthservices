@@ -65,6 +65,10 @@ server (`POST /api/employee/access`, `EMPLOYEE_PORTAL_PASSWORD`). Both are gone.
 5. The staff forms list (`backend/config/employeeForms.js`, with QR codes) and the employee survey
    are returned only for a valid employee session. Responses are `Cache-Control: no-store`.
 6. The employee survey has no public route or API (404).
+7. **My Profile** (`/api/survey/employee/profile*`) works on the session's own account only; the URLs
+   contain no id. The email and Google identity can't be edited. Photo uploads are checked on the
+   server (JPEG, PNG or WebP by file content, up to 2 MB, metadata removed), stored in MongoDB
+   GridFS (not on disk and not as base64), and served only to their owner, never cached.
 
 Each person signs in with their own account, so access ends when their Workspace account is
 suspended, or when a Super Admin switches them off (Dashboard → Employee portal). The form links

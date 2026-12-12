@@ -3,8 +3,9 @@
 | Experience | URL | Who | Sign-in |
 |---|---|---|---|
 | Public client feedback | `https://dovehealthservices.com/survey` (old links `/survey/client?invite=…` still work) | Anyone | None |
-| Employee portal: sign-in, dashboard, 7 QR forms | `https://employee.dovehealthservices.com/` | Dove Health staff | Google only (company Workspace accounts) |
-| Employee survey | `https://employee.dovehealthservices.com/survey` | Signed-in staff | (same session) |
+| Employee portal: sign-in, then **Digital Forms** (7 QR forms) | `https://employee.dovehealthservices.com/` | Dove Health staff | Google only (company Workspace accounts) |
+| **Feedback**: the employee survey, status and history | `https://employee.dovehealthservices.com/survey` | Signed-in staff | (same session) |
+| **My Profile**: the employee's own profile and photo | `https://employee.dovehealthservices.com/profile` | Signed-in staff | (same session) |
 | Super Admin | `https://dovehealthservices.com/admin` → **Employee portal** | Super Admin | Existing email + password + 2FA |
 
 The employee survey is **not** public any more:
@@ -29,7 +30,9 @@ Employee sign-in (all on employee.dovehealthservices.com):
       Google's keys, issuer, audience, expiry, nonce, email_verified, the exact company
       domain and the Workspace "hd" claim.
       It revokes any session the browser already had, issues a new session cookie,
-      and sends a 303 to https://employee.dovehealthservices.com/ (or /?error=<reason>).
+      and sends a 303 to https://employee.dovehealthservices.com/?signed_in=1 (or /?error=<reason>).
+      signed_in=1 carries no identity: the page shows a short "Signed in as <name> · <email>"
+      toast once, using /me, then removes the flag from the address.
 ```
 
 ### Authentication and sessions
@@ -87,11 +90,45 @@ Neither session opens the other's API, and signing out of one never affects the 
 * The API always clears the cookie, with matching attributes, and revokes any session still on record (which needs the CSRF token).
 * The page re-checks the session when it's restored from the back/forward cache.
 
+### Portal layout
+
+A compact header (logo, "Employee portal", photo or initials, name, Sign out) and three sections below it. Navigation happens in the browser; direct links and refreshes work, because Netlify serves the app for every path on the employee host.
+
+| Section | Path | Content |
+|---|---|---|
+| Digital Forms (default) | `/` | The seven forms from `backend/config/employeeForms.js`, unchanged, each with its QR code |
+| Feedback | `/survey`, `/survey/<form>` | The employee survey (same questions, validation and consent), the 15-day status with the next eligible date, and the employee's own history |
+| My Profile | `/profile` | View or edit the employee's own profile |
+
+### My Profile
+
+**Access.** API: `GET`/`PUT /api/survey/employee/profile`, plus `POST`/`DELETE`/`GET /api/survey/employee/profile/photo`.
+* All of them need the employee session; `PUT`, `POST` and `DELETE` also need CSRF and the portal origin.
+* The URLs contain no id: the account always comes from the server-side session, so an employee can read and change only their own profile.
+
+**Fields.** First and last name, date of birth, designation, about me, LinkedIn URL and photo.
+* Names default to Google's `given_name` and `family_name`. These are saved at sign-in in `googleGivenName` and `googleFamilyName`, and are never overwritten by edits.
+* Validation runs on the server (zod, strict):
+  * Unknown fields are rejected, so the email, Google id, account id and domain can't be changed.
+  * The date of birth must be a real past date (age 14–110). It is stored encrypted in `profileDobEnc`, like the email.
+  * LinkedIn URLs must be `https://` on `linkedin.com` (`/in/`, `/pub/` or `/company/`).
+
+**Photos.**
+* **Storage.** Photos go in MongoDB GridFS (bucket `survey_employee_photos`), as binary chunks; the account stores only the file id. They are not kept as base64 in the account document, and not on Render's disk, which is temporary and publicly served (`SECURITY.md` §5).
+* **Upload checks.**
+  * JPEG, PNG or WebP only, detected from the file's bytes, not its name or the browser's type. Up to 2 MB, one file.
+  * SVG, HTML, GIF and truncated or disguised files are rejected.
+  * EXIF, XMP, comments and text chunks (e.g. GPS location) are removed before saving.
+  * Replacing or removing a photo deletes the old file.
+* **Serving.** Served only to the owner, with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox` and `Cache-Control: no-store`. The last one means the next person on a shared computer is never shown the previous employee's cached photo.
+
 ## Data and migration
 
 There are no destructive changes and no data migration. Existing responses, client feedback, QR forms (`backend/config/employeeForms.js`), recipients and campaigns are untouched.
 
-The portal's collections are `survey_employee_forms`, `survey_employee_accounts`, `survey_employee_sessions`, `survey_employee_form_states` and `survey_employee_submissions`. They are created as they're used.
+The portal's collections are `survey_employee_forms`, `survey_employee_accounts`, `survey_employee_sessions`, `survey_employee_form_states` and `survey_employee_submissions`, plus the GridFS bucket `survey_employee_photos` (`.files`/`.chunks`). They are created as they're used.
+
+My Profile only **adds** optional fields to `survey_employee_accounts`: `googleGivenName`, `googleFamilyName`, `profile.*` and `profileDobEnc`. They all have defaults, so existing accounts need no migration, and Google's names fill in at the next sign-in.
 
 ## Configuration (not done by this change)
 

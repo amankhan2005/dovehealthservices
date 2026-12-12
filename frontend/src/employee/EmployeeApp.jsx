@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AlertCircle, BadgeCheck, ExternalLink, FileText, LogOut, ScanLine, ShieldCheck } from "lucide-react";
-import PageHero from "../components/ui/PageHero";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AlertCircle, ExternalLink, FileText, LogOut, MessageSquareText, ScanLine, ShieldCheck, UserRound } from "lucide-react";
 import EmployeeQRCode from "../components/employee/EmployeeQRCode";
 import EmployeeSignIn from "../components/employee/EmployeeSignIn";
 import EmployeeSurveys from "../components/employee/EmployeeSurveys";
@@ -9,14 +8,13 @@ import EmployeeSurvey from "../components/employee/EmployeeSurvey";
 import EmergencyNotice from "../components/layout/EmergencyNotice";
 import RouteScrollTop from "../components/RouteScrollTop";
 import { employeeApi, setCsrfToken } from "../components/employee/employeeApi";
+import EmployeeProfile, { Avatar, PROFILE_CSS } from "./EmployeeProfile";
+import Toast, { TOAST_CSS } from "./Toast";
 import useReveal from "../hooks/useReveal";
 import logo from "../assets/brand/dove-health-logo.svg";
 import { MAIN_SITE_URL } from "./site";
 
 const EMPLOYEE_CSS = `
-  .emp-forms-head { margin-bottom: 40px; }
-  .emp-forms-head .dh-lead { margin-top: 0; }
-
   .emp-forms-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -28,16 +26,19 @@ const EMPLOYEE_CSS = `
   .emp-card {
     display: flex;
     gap: 24px;
-    padding: clamp(22px, 3vw, 32px);
+    padding: clamp(20px, 2.6vw, 28px);
     border: 1px solid var(--dh-line);
     border-radius: var(--dh-radius-lg);
     background: #fff;
+    box-shadow: var(--dh-shadow-xs);
+    transition: border-color 0.2s, box-shadow 0.2s;
   }
+  .emp-card:hover { border-color: var(--dh-line-strong); box-shadow: var(--dh-shadow-sm); }
 
   .emp-card-body { display: flex; flex: 1; min-width: 0; flex-direction: column; align-items: flex-start; }
 
-  .emp-card-body .emp-card-icon { color: var(--dh-dove); margin-bottom: 18px; }
-  .emp-card-body h3 { font-size: 1.2rem; }
+  .emp-card-body .emp-card-icon { color: var(--dh-dove); margin-bottom: 14px; }
+  .emp-card-body h3 { font-size: 1.15rem; }
 
   .emp-card-body p {
     margin: 8px 0 22px;
@@ -84,15 +85,8 @@ const EMPLOYEE_CSS = `
 
   .emp-note svg { flex-shrink: 0; margin-top: 2px; color: var(--dh-dove); }
 
-  /* Signed-in bar (Google account) */
-  .emp-account { border-bottom: 1px solid var(--dh-line); background: #fff; }
-  .emp-account-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding-block: 14px; }
-  .emp-account-who { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14.5px; color: var(--dh-ink-2); }
-  .emp-account-who svg { flex-shrink: 0; color: var(--dh-success); }
-  .emp-account-who strong { color: var(--dh-ink); }
-  .emp-account-who span span { overflow-wrap: anywhere; }
   .emp-signout {
-    display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px;
+    display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px;
     border: 1px solid var(--dh-line-strong); border-radius: var(--dh-radius); background: #fff;
     font-family: var(--dh-font-sans); font-size: 14px; font-weight: 600; color: var(--dh-ink); cursor: pointer;
     transition: border-color 0.2s, background-color 0.2s;
@@ -106,103 +100,118 @@ const EMPLOYEE_CSS = `
   .emp-status button { margin-left: 6px; border: 0; background: none; font: inherit; font-weight: 600; color: var(--dh-brand); text-decoration: underline; cursor: pointer; }
 
   /* Employee portal layout (employee.dovehealthservices.com) */
-  .ep-header { position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--dh-line); background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(12px); }
-  .ep-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 76px; }
-  .ep-brand { display: flex; align-items: center; gap: 14px; color: inherit; text-decoration: none; }
-  .ep-brand img { display: block; height: 52px; width: auto; }
-  .ep-pill { padding: 5px 11px; border: 1px solid var(--dh-line); border-radius: 999px; background: var(--dh-paper); font-size: 11.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dh-dove); }
-  .ep-user { display: flex; align-items: center; gap: 14px; }
-  .ep-user-name { text-align: right; font-size: 14px; line-height: 1.3; color: var(--dh-ink); }
-  .ep-user-name small { display: block; font-size: 12.5px; color: var(--dh-muted); overflow-wrap: anywhere; }
-  .ep-main { min-height: calc(100vh - 160px); }
+  .employee-portal { --ep-header-h: 64px; --ep-nav-h: 48px; --ep-sticky-top: var(--ep-header-h); }
+  .employee-portal.is-signed-in { --ep-sticky-top: calc(var(--ep-header-h) + var(--ep-nav-h)); }
+  .ep-header { position: sticky; top: 0; z-index: 40; border-bottom: 1px solid var(--dh-line); background: rgba(255, 255, 255, 0.97); backdrop-filter: blur(12px); }
+  .ep-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: var(--ep-header-h); }
+  .ep-brand { display: flex; align-items: center; gap: 12px; color: inherit; text-decoration: none; }
+  .ep-brand img { display: block; height: 38px; width: auto; }
+  .ep-pill { padding: 4px 10px; border: 1px solid var(--dh-line); border-radius: 999px; background: var(--dh-paper); font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dh-dove); white-space: nowrap; }
+  .ep-user { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .ep-user-id { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 8px 4px 4px; border-radius: 999px; color: inherit; text-decoration: none; transition: background-color 0.2s; }
+  .ep-user-id:hover { background: var(--dh-paper); }
+  .ep-user-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; color: var(--dh-ink); }
+
+  .ep-nav-rule { border-top: 1px solid var(--dh-line); }
+  .ep-nav ul { display: flex; gap: 4px; height: var(--ep-nav-h); margin: 0 -14px; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+  .ep-nav ul::-webkit-scrollbar { display: none; }
+  .ep-nav a {
+    position: relative; display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 14px;
+    font-size: 14px; font-weight: 600; color: var(--dh-muted); text-decoration: none; white-space: nowrap; transition: color 0.2s;
+  }
+  .ep-nav a::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: transparent; transition: background-color 0.2s; }
+  .ep-nav a:hover { color: var(--dh-ink); }
+  .ep-nav a.active { color: var(--dh-brand); }
+  .ep-nav a.active::after { background: var(--dh-brand); }
+  .ep-nav a:focus-visible { outline: 2px solid var(--dh-brand); outline-offset: -4px; border-radius: 6px; }
+
+  .ep-main { min-height: calc(100vh - 160px); background: var(--dh-paper); }
+  .ep-page { padding-block: clamp(24px, 4vw, 40px) clamp(40px, 6vw, 64px); }
+  .ep-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; margin-bottom: 24px; }
+  .ep-page-head h1 { margin: 0; font-family: var(--dh-font-serif, inherit); font-size: clamp(1.6rem, 1.3rem + 1vw, 2.1rem); line-height: 1.2; color: var(--dh-ink); }
+  .ep-page-head p { max-width: 640px; margin: 6px 0 0; font-size: 15px; line-height: 1.6; color: var(--dh-ink-2); }
+  .ep-narrow { max-width: 880px; }
+
+  .ep-feedback { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+  @media (min-width: 1024px) {
+    .ep-feedback { grid-template-columns: minmax(0, 1fr) 340px; }
+    .ep-feedback-side { position: sticky; top: calc(var(--ep-sticky-top) + 16px); }
+  }
   .ep-footer { border-top: 1px solid var(--dh-line); background: #fff; }
   .ep-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-block: 22px; font-size: 13px; color: var(--dh-muted); }
   .ep-footer strong { color: var(--dh-ink); }
   .ep-signout-error { margin: 0; padding: 10px 14px; border-radius: var(--dh-radius); background: var(--dh-crisis-50); font-size: 13.5px; color: #9b1c14; }
+  @media (max-width: 760px) { .ep-user-name { display: none; } .ep-user-id { padding: 0; } }
   @media (max-width: 640px) {
-    .ep-pill, .ep-user-name { display: none; }
-    .ep-brand img { height: 44px; }
+    .employee-portal { --ep-header-h: 58px; }
+    .ep-pill { display: none; }
+    .ep-brand img { height: 34px; }
+    .ep-nav ul { gap: 0; margin: 0 calc(-1 * var(--dh-gutter, 16px)); }
+    .ep-nav a { flex: 1 0 auto; justify-content: center; padding: 0 12px; }
   }
+  @media (max-width: 380px) { .emp-signout span { display: none; } }
 `;
 
-function EmployeeHome({ forms, employee, onSessionEnded }) {
+function PageHead({ title, children }) {
   return (
-    <div className="employee-page">
-      <style>{EMPLOYEE_CSS}</style>
+    <div className="ep-page-head">
+      <div>
+        <h1>{title}</h1>
+        {children && <p>{children}</p>}
+      </div>
+    </div>
+  );
+}
 
-      {/* HEADER */}
-      <PageHero breadcrumb="Dove Health > Employee" title="Employee resources">
-        Staff forms and intake documents. Open a form in your browser, or scan
-        its code to fill it out on a phone or tablet.
-      </PageHero>
+// Digital Forms (the default page after sign-in): the seven staff forms and their QR codes,
+// exactly as configured on the server (backend/config/employeeForms.js).
+function DigitalForms({ forms }) {
+  return (
+    <div className="dh-container ep-page">
+      <PageHead title="Digital Forms">
+        Staff forms and intake documents. Each form opens in a new tab; scanning its code loads the same
+        form on a phone or tablet — useful when completing paperwork with a client.
+      </PageHead>
 
-      {/* SIGNED-IN ACCOUNT (verified Google identity) */}
-      <div className="emp-account">
-        <div className="dh-container emp-account-inner">
-          <p className="emp-account-who">
-            <BadgeCheck size={18} aria-hidden="true" />
-            <span>
-              Signed in as <strong>{employee.name}</strong> · <span>{employee.email}</span>
-            </span>
-          </p>
-        </div>
+      {!forms && <p className="emp-forms-loading" role="status">Loading forms…</p>}
+      <div className="emp-forms-grid">
+        {(forms || []).map((form) => (
+          <article key={form.id} className="emp-card">
+            <div className="emp-card-body">
+              <FileText className="emp-card-icon" size={24} strokeWidth={1.6} aria-hidden="true" />
+              <h3 className="dh-h3">{form.title}</h3>
+              <p>{form.description}</p>
+              <a
+                href={form.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="dh-btn dh-btn--primary"
+              >
+                Open form
+                <ExternalLink size={15} />
+              </a>
+            </div>
+
+            <div className="emp-qr">
+              <div className="emp-qr-frame">
+                <EmployeeQRCode value={form.url} title={`QR code for ${form.title}`} />
+              </div>
+              <span className="emp-qr-caption">
+                <ScanLine size={12} />
+                Scan to open
+              </span>
+            </div>
+          </article>
+        ))}
       </div>
 
-      {/* FORMS */}
-      <section className="dh-section dh-section--tight dh-section--paper">
-        <div className="dh-container">
-          <div className="dh-grid emp-forms-head" data-reveal>
-            <h2 className="dh-h2 dh-col-5">Forms</h2>
-            <p className="dh-lead dh-col-7">
-              Each form opens in a new tab. Scanning the code loads the same form on
-              a mobile device — useful when completing paperwork with a client.
-            </p>
-          </div>
-
-          {!forms && <p className="emp-forms-loading" role="status">Loading forms…</p>}
-          <div className="emp-forms-grid">
-            {(forms || []).map((form) => (
-              <article key={form.id} className="emp-card">
-                <div className="emp-card-body">
-                  <FileText className="emp-card-icon" size={24} strokeWidth={1.6} aria-hidden="true" />
-                  <h3 className="dh-h3">{form.title}</h3>
-                  <p>{form.description}</p>
-                  <a
-                    href={form.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="dh-btn dh-btn--primary"
-                  >
-                    Open form
-                    <ExternalLink size={15} />
-                  </a>
-                </div>
-
-                <div className="emp-qr">
-                  <div className="emp-qr-frame">
-                    <EmployeeQRCode value={form.url} title={`QR code for ${form.title}`} />
-                  </div>
-                  <span className="emp-qr-caption">
-                    <ScanLine size={12} />
-                    Scan to open
-                  </span>
-                </div>
-              </article>
-            ))}
-          </div>
-
-          <p className="emp-note">
-            <ShieldCheck size={18} aria-hidden="true" />
-            <span>
-              Forms are hosted externally and open outside this site. Follow Dove
-              Health's privacy procedures when handling completed paperwork.
-            </span>
-          </p>
-        </div>
-      </section>
-
-      {/* EMPLOYEE SURVEYS (below the seven forms; a survey opens at /survey on this site) */}
-      <EmployeeSurveys onSessionEnded={onSessionEnded} />
+      <p className="emp-note">
+        <ShieldCheck size={18} aria-hidden="true" />
+        <span>
+          Forms are hosted externally and open outside this site. Follow Dove
+          Health's privacy procedures when handling completed paperwork.
+        </span>
+      </p>
     </div>
   );
 }
@@ -211,36 +220,67 @@ function EmployeeHome({ forms, employee, onSessionEnded }) {
 const LEGACY_SESSION_KEY = "dove_employee_access";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The survey at /survey (the portal's default form) or /survey/:key.
-function SurveyRoute({ onSessionEnded }) {
+// Feedback (/survey, or /survey/:key for another staff survey): the employee survey with
+// the employee's own status (15-day cooldown, next eligible date) and submission history.
+function Feedback({ onSessionEnded }) {
   const { key } = useParams();
-  const [formKey, setFormKey] = useState(key || null);
-  const [error, setError] = useState(null);
-  useEffect(() => {
-    if (key) return setFormKey(key);
+  const [forms, setForms] = useState({ data: null, error: null });
+
+  const loadForms = useCallback(() => {
+    setForms((f) => ({ ...f, error: null }));
     employeeApi("/forms")
-      .then((d) => setFormKey(d.defaultForm || "employee-feedback"))
-      .catch((err) => (err.status === 401 || err.status === 403 ? onSessionEnded(err.data?.code) : setError(err)));
-  }, [key, onSessionEnded]);
-  if (error) {
-    return (
-      <div className="emp-status">
-        <p role="alert">
-          <AlertCircle size={18} aria-hidden="true" />
-          {error.message}
-        </p>
+      .then((data) => setForms({ data, error: null }))
+      .catch((err) => (err.status === 401 || err.status === 403 ? onSessionEnded(err.data?.code) : setForms({ data: null, error: err })));
+  }, [onSessionEnded]);
+
+  useEffect(() => {
+    loadForms();
+  }, [loadForms]);
+
+  const formKey = key || forms.data?.defaultForm || (forms.error ? "employee-feedback" : null);
+  return (
+    <div className="dh-container ep-page">
+      <PageHead title="Feedback">
+        Tell us how things are going at Dove Health. Your feedback is linked to your verified account, and only
+        you and authorised administrators can see your submissions.
+      </PageHead>
+      <div className="ep-feedback">
+        <div>
+          {formKey ? (
+            <EmployeeSurvey
+              key={formKey}
+              formKey={formKey}
+              embedded
+              backTo={key ? { to: "/survey", label: "Back to Feedback" } : null}
+              onSessionEnded={onSessionEnded}
+              onSubmitted={loadForms}
+            />
+          ) : (
+            <p className="emp-forms-loading" role="status">Loading the survey…</p>
+          )}
+        </div>
+        <aside className="ep-feedback-side" aria-label="Your feedback status and history">
+          <EmployeeSurveys data={forms.data} error={forms.error} onRetry={loadForms} currentKey={formKey} />
+        </aside>
       </div>
-    );
-  }
-  if (!formKey) {
-    return (
-      <div className="emp-status">
-        <p role="status">Loading the survey…</p>
-      </div>
-    );
-  }
-  return <EmployeeSurvey formKey={formKey} onSessionEnded={onSessionEnded} />;
+    </div>
+  );
 }
+
+function MyProfile(props) {
+  return (
+    <div className="dh-container ep-page ep-narrow">
+      <PageHead title="My Profile">Keep your details up to date. Only you can view and edit your profile.</PageHead>
+      <EmployeeProfile {...props} />
+    </div>
+  );
+}
+
+const NAV = [
+  { to: "/", label: "Digital Forms", icon: FileText, end: true },
+  { to: "/survey", label: "Feedback", icon: MessageSquareText },
+  { to: "/profile", label: "My Profile", icon: UserRound },
+];
 
 /**
  * The employee portal (employee.dovehealthservices.com). Staff sign in with Google
@@ -248,8 +288,10 @@ function SurveyRoute({ onSessionEnded }) {
  * persistent cookie on this subdomain, so employees stay signed in after closing the
  * browser until it expires or they sign out; this code never sees it and stores no
  * token or identity in localStorage/sessionStorage. Every page asks the server.
- *   /          sign-in, or the dashboard: identity, the seven staff forms with QR codes, Employee Surveys
- *   /survey    the employee survey (also /survey/<form> for other forms)
+ *   /          sign-in, or Digital Forms: the seven staff forms with QR codes
+ *   /survey    Feedback: the employee survey (also /survey/<form> for other forms), status, history
+ *   /profile   My Profile: the employee's own profile and photo
+ * After Google sign-in the server redirects to /?signed_in=1, which shows a short toast once.
  */
 export default function EmployeeApp() {
   const [params] = useSearchParams();
@@ -258,6 +300,10 @@ export default function EmployeeApp() {
   const [state, setState] = useState({ status: "loading" });
   const [forms, setForms] = useState(null);
   const [signOut, setSignOut] = useState({ busy: false, error: null });
+  const [toast, setToast] = useState(null);
+  const greeted = useRef(false);
+  const notify = useCallback((t) => setToast({ id: Date.now(), ...t }), []);
+  const dismissToast = useCallback(() => setToast(null), []);
 
   const load = useCallback(async () => {
     try {
@@ -321,6 +367,26 @@ export default function EmployeeApp() {
   );
 
   const signedIn = state.status === "signed-in";
+
+  // Just signed in with Google (?signed_in=1): greet once with the verified identity, then
+  // drop the flag from the address so a refresh or bookmark doesn't greet again.
+  const justSignedIn = params.get("signed_in") === "1";
+  useEffect(() => {
+    if (!justSignedIn || state.status === "loading") return;
+    if (signedIn && !greeted.current) {
+      greeted.current = true;
+      notify({ title: `Signed in as ${state.employee.displayName || state.employee.name}`, detail: state.employee.email });
+    }
+    const next = new URLSearchParams(params);
+    next.delete("signed_in");
+    const search = next.toString();
+    navigate({ pathname, search: search ? `?${search}` : "" }, { replace: true });
+  }, [justSignedIn, signedIn, state, params, pathname, navigate, notify]);
+
+  const onProfileChange = useCallback(
+    (p) => setState((s) => (s.status === "signed-in" ? { ...s, employee: { ...s.employee, ...p } } : s)),
+    []
+  );
   useEffect(() => {
     if (!signedIn || forms) return;
     employeeApi("/resources")
@@ -332,7 +398,7 @@ export default function EmployeeApp() {
   }, [signedIn, forms, sessionEnded]);
 
   useEffect(() => {
-    if (signedIn && pathname === "/") document.title = "Employee portal · Dove Health";
+    if (signedIn && pathname === "/") document.title = "Digital Forms · Employee portal · Dove Health";
     if (state.status === "signed-out") document.title = "Employee portal · Sign in · Dove Health";
   }, [signedIn, pathname, state.status]);
 
@@ -359,6 +425,7 @@ export default function EmployeeApp() {
       }
     }
     setSignOut({ busy: false, error: null });
+    setToast(null);
     setCsrfToken(null);
     setForms(null);
     setState({ status: "signed-out", enabled: true, notice: "signed_out" });
@@ -388,17 +455,18 @@ export default function EmployeeApp() {
   } else {
     body = (
       <Routes>
-        <Route index element={<EmployeeHome forms={forms} employee={state.employee} onSessionEnded={sessionEnded} />} />
-        <Route path="survey" element={<SurveyRoute onSessionEnded={sessionEnded} />} />
-        <Route path="survey/:key" element={<SurveyRoute onSessionEnded={sessionEnded} />} />
-        <Route path="*" element={<EmployeeHome forms={forms} employee={state.employee} onSessionEnded={sessionEnded} />} />
+        <Route index element={<DigitalForms forms={forms} />} />
+        <Route path="survey" element={<Feedback onSessionEnded={sessionEnded} />} />
+        <Route path="survey/:key" element={<Feedback onSessionEnded={sessionEnded} />} />
+        <Route path="profile" element={<MyProfile onSessionEnded={sessionEnded} onProfileChange={onProfileChange} notify={notify} />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
   }
 
   return (
-    <div className="employee-portal">
-      <style>{EMPLOYEE_CSS}</style>
+    <div className={`employee-portal${signedIn ? " is-signed-in" : ""}`}>
+      <style>{EMPLOYEE_CSS + PROFILE_CSS + TOAST_CSS}</style>
       <RouteScrollTop />
       <a href="#main" className="dh-visually-hidden">Skip to content</a>
       <header className="ep-header">
@@ -409,17 +477,36 @@ export default function EmployeeApp() {
           </Link>
           {signedIn && (
             <div className="ep-user">
-              <p className="ep-user-name">
-                <strong>{state.employee.name}</strong>
-                <small>{state.employee.email}</small>
-              </p>
+              <Link to="/profile" className="ep-user-id" title={state.employee.email} aria-label={`My Profile — ${state.employee.displayName || state.employee.name}`}>
+                <Avatar name={state.employee.displayName || state.employee.name} src={state.employee.photoUrl} size={34} />
+                <span className="ep-user-name">{state.employee.displayName || state.employee.name}</span>
+              </Link>
               <button type="button" className="emp-signout" onClick={handleSignOut} disabled={signOut.busy} aria-busy={signOut.busy}>
                 <LogOut size={16} aria-hidden="true" />
-                {signOut.busy ? "Signing out…" : "Sign out"}
+                <span>{signOut.busy ? "Signing out…" : "Sign out"}</span>
               </button>
             </div>
           )}
         </div>
+        {signedIn && (
+          <div className="ep-nav-rule">
+            <nav className="ep-nav dh-container" aria-label="Employee portal">
+              <ul>
+                {NAV.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <li key={item.to}>
+                      <NavLink to={item.to} end={item.end}>
+                        <Icon size={16} aria-hidden="true" />
+                        {item.label}
+                      </NavLink>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+          </div>
+        )}
         {signOut.error && (
           <div className="dh-container" style={{ paddingBottom: 12 }}>
             <p className="ep-signout-error" role="alert">{signOut.error}</p>
@@ -429,6 +516,7 @@ export default function EmployeeApp() {
       <main id="main" className="ep-main dh-main" style={{ paddingTop: 0 }}>
         <div key={pathname} className="dh-route">{body}</div>
       </main>
+      <Toast toast={toast} onDismiss={dismissToast} />
       <EmergencyNotice />
       <footer className="ep-footer">
         <div className="dh-container ep-footer-inner">

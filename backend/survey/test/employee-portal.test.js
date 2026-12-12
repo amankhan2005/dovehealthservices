@@ -131,7 +131,7 @@ describe("Google sign-in", () => {
     const who = staff({ name: "Jamie Rivera" });
     const r = await googleSignIn(who);
     assert.equal(r.res.status, 303);
-    assert.equal(r.location, "https://employee.site.test/");
+    assert.equal(r.location, "https://employee.site.test/?signed_in=1");
     const c = setCookieLine(r.res, EMPLOYEE_SESSION_COOKIE);
     assert.match(c, /^__Host-dove_employee_session=/);
     assert.match(c, /HttpOnly/);
