@@ -209,7 +209,11 @@ function Detail({ id, timeZone, onClose, onChanged, onDelete, onPurge, onSpam })
   const [saving, setSaving] = useState(null);
   const a = data?.appointment;
   const tz = data?.timeZone || timeZone;
+  // Managers: status changes only. Spam, Trash and email retries need their own permissions.
   const manage = can("appointments:manage");
+  const canSpam = can("appointments:spam");
+  const canTrash = can("appointments:trash");
+  const canEmail = can("appointments:email");
   const inTrash = !!a?.deletedAt;
 
   async function act(key, fn, ok) {
@@ -246,22 +250,21 @@ function Detail({ id, timeZone, onClose, onChanged, onDelete, onPurge, onSpam })
   };
 
   const email = a?.confirmationEmail;
-  const footer =
-    a && manage ? (
-      inTrash ? (
-        <>
-          <Button variant="danger" onClick={() => onPurge(a)}><Trash2 className="size-4" /> Delete permanently</Button>
-          <Button onClick={restore} loading={saving === "restore"}><RotateCcw className="size-4" /> Restore</Button>
-        </>
-      ) : a.spam?.status === "spam" ? (
-        <>
-          <Button variant="danger" onClick={() => onDelete(a)}><Trash2 className="size-4" /> Move to Trash</Button>
-          <Button onClick={notSpam} loading={saving === "notspam"}><ShieldCheck className="size-4" /> Not spam</Button>
-        </>
-      ) : (
-        <Button variant="danger" onClick={() => onDelete(a)}><Trash2 className="size-4" /> Move to Trash</Button>
-      )
-    ) : null;
+  const footer = !a
+    ? null
+    : inTrash
+      ? canTrash && (
+          <>
+            <Button variant="danger" onClick={() => onPurge(a)}><Trash2 className="size-4" /> Delete permanently</Button>
+            <Button onClick={restore} loading={saving === "restore"}><RotateCcw className="size-4" /> Restore</Button>
+          </>
+        )
+      : (canTrash || (canSpam && a.spam?.status === "spam")) && (
+          <>
+            {canTrash && <Button variant="danger" onClick={() => onDelete(a)}><Trash2 className="size-4" /> Move to Trash</Button>}
+            {canSpam && a.spam?.status === "spam" && <Button onClick={notSpam} loading={saving === "notspam"}><ShieldCheck className="size-4" /> Not spam</Button>}
+          </>
+        );
   const spam = a?.spam;
   const spamText = !spam
     ? ""
@@ -345,7 +348,7 @@ function Detail({ id, timeZone, onClose, onChanged, onDelete, onPurge, onSpam })
                 </ul>
               </>
             )}
-            {manage && !inTrash && (
+            {canSpam && !inTrash && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {spam?.status !== "ok" && (
                   <Button size="sm" onClick={notSpam} loading={saving === "notspam"}><ShieldCheck className="size-3.5" /> Not spam · move to Active</Button>
@@ -372,7 +375,7 @@ function Detail({ id, timeZone, onClose, onChanged, onDelete, onPurge, onSpam })
                 {email.error && ["failed", "pending", "sending"].includes(email.status) && <li className="text-crisis">Error: {email.error}</li>}
               </ul>
             )}
-            {manage && !inTrash && spam?.status === "ok" && RETRYABLE.has(email?.status) && (
+            {canEmail && !inTrash && spam?.status === "ok" && RETRYABLE.has(email?.status) && (
               <Button variant="secondary" size="sm" className="mt-3" onClick={retry} loading={saving === "email"}>
                 <RefreshCw className="size-3.5" /> {email.status === "pending" ? "Send now" : "Retry email"}
               </Button>
@@ -429,7 +432,8 @@ function IconAction({ label, onClick, children, danger }) {
 export default function Appointments() {
   const { can } = useAuth();
   const toast = useToast();
-  const manage = can("appointments:manage");
+  const canSpam = can("appointments:spam");
+  const canTrash = can("appointments:trash");
   const [view, setView] = useState("active");
   const [filters, setFilters] = useState(EMPTY);
   const [draftQ, setDraftQ] = useState("");
@@ -534,7 +538,7 @@ export default function Appointments() {
       <PageHeader
         eyebrow="Client care"
         title="Appointment Enquiries"
-        description="Requests from the website's Book an Appointment page and home-page enquiry form. Each one is an enquiry until your team confirms a time with the client. Likely spam is kept separately under Spam."
+        description={`Requests from the website's Book an Appointment page and home-page enquiry form. Each one is an enquiry until your team confirms a time with the client.${canSpam ? " Likely spam is kept separately under Spam." : ""}`}
         actions={
           <Button variant="secondary" onClick={() => refresh(true)} loading={refreshing}>
             {!refreshing && <RefreshCw className="size-4" />} Refresh
@@ -567,7 +571,7 @@ export default function Appointments() {
       <section className="panel">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 pt-3 sm:px-5">
           <div className="-mx-1 flex max-w-full gap-0.5 overflow-x-auto px-1 sm:gap-1" role="tablist" aria-label="Enquiry lists">
-            {[["active", "Active", counts?.all], ["spam", "Spam", counts?.spam], ["trash", "Trash", counts?.trash]].map(([key, label, n]) => (
+            {[["active", "Active", counts?.all], canSpam && ["spam", "Spam", counts?.spam], canTrash && ["trash", "Trash", counts?.trash]].filter(Boolean).map(([key, label, n]) => (
               <button
                 key={key}
                 type="button"
@@ -676,7 +680,7 @@ export default function Appointments() {
                       </td>
                       <td className="whitespace-nowrap text-[13px]"><SourceBadge source={a.spam.source} />{a.legacyImport && <span className="mt-1 block text-[12px] text-muted">Imported</span>}</td>
                       <td className="whitespace-nowrap text-right">
-                        {manage ? (
+                        {canTrash ? (
                           <span className="inline-flex flex-col items-stretch gap-1.5">
                             <Button variant="secondary" size="sm" loading={unspamming === a.id} onClick={(e) => { e.stopPropagation(); notSpam(a); }}><ShieldCheck className="size-3.5" /> Not spam</Button>
                             <Button variant="danger" size="sm" onClick={(e) => { e.stopPropagation(); setTrashing(a); }}><Trash2 className="size-3.5" /> Move to Trash</Button>
@@ -699,7 +703,7 @@ export default function Appointments() {
                     <span className="mt-1 block text-[12.5px] text-ink-2"><span className="text-muted">Received:</span> {fmtInstantIn(a.submittedAt, tz)}</span>
                     <span className="block text-[12.5px] text-ink-2"><span className="text-muted">Why:</span> {a.spam.reasons[0] || "—"}{a.spam.reasons.length > 1 ? ` (+${a.spam.reasons.length - 1})` : ""}</span>
                   </button>
-                  {manage && (
+                  {canTrash && (
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button variant="secondary" size="sm" loading={unspamming === a.id} onClick={() => notSpam(a)}><ShieldCheck className="size-3.5" /> Not spam</Button>
                       <Button variant="danger" size="sm" onClick={() => setTrashing(a)}><Trash2 className="size-3.5" /> Move to Trash</Button>
@@ -726,7 +730,7 @@ export default function Appointments() {
                       <td className="whitespace-nowrap text-[13px]"><Instant value={a.deletedAt} tz={tz} /></td>
                       <td className="whitespace-nowrap text-[13px]"><span className="block font-semibold text-ink">{timeLeft(a.purgeAt)}</span><span className="block text-muted">on {fmtInstantIn(a.purgeAt, tz)}</span></td>
                       <td className="whitespace-nowrap text-right">
-                        {manage ? (
+                        {canTrash ? (
                           <span className="inline-flex flex-col items-stretch gap-1.5">
                             <Button variant="secondary" size="sm" loading={restoring === a.id} onClick={(e) => { e.stopPropagation(); restore(a); }}><RotateCcw className="size-3.5" /> Restore</Button>
                             <Button variant="danger" size="sm" onClick={(e) => { e.stopPropagation(); setPurging(a); }}><Trash2 className="size-3.5" /> Delete permanently</Button>
@@ -750,7 +754,7 @@ export default function Appointments() {
                     <span className="block text-[12.5px] text-ink-2">Moved to Trash {fmtInstantIn(a.deletedAt, tz)}</span>
                     <span className="block text-[12.5px] font-semibold text-crisis">{timeLeft(a.purgeAt)}</span>
                   </button>
-                  {manage && (
+                  {canTrash && (
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button variant="secondary" size="sm" loading={restoring === a.id} onClick={() => restore(a)}><RotateCcw className="size-3.5" /> Restore</Button>
                       <Button variant="danger" size="sm" onClick={() => setPurging(a)}><Trash2 className="size-3.5" /> Delete permanently</Button>
@@ -785,8 +789,8 @@ export default function Appointments() {
                       <td><EmailBadge email={a.confirmationEmail} /></td>
                       <td className="whitespace-nowrap text-right">
                         <IconAction label={`View ${a.name}'s enquiry`} onClick={() => setOpenId(a.id)}><Eye className="size-4" /></IconAction>
-                        {manage && <IconAction danger label={`Mark ${a.name}'s enquiry as spam`} onClick={() => setSpamming(a)}><ShieldAlert className="size-4" /></IconAction>}
-                        {manage && <IconAction danger label={`Move ${a.name}'s enquiry to Trash`} onClick={() => setTrashing(a)}><Trash2 className="size-4" /></IconAction>}
+                        {canSpam && <IconAction danger label={`Mark ${a.name}'s enquiry as spam`} onClick={() => setSpamming(a)}><ShieldAlert className="size-4" /></IconAction>}
+                        {canTrash && <IconAction danger label={`Move ${a.name}'s enquiry to Trash`} onClick={() => setTrashing(a)}><Trash2 className="size-4" /></IconAction>}
                       </td>
                     </tr>
                   ))}
@@ -804,10 +808,10 @@ export default function Appointments() {
                     <span className="block text-[12.5px] text-ink-2"><span className="text-muted">Received:</span> {fmtInstantIn(a.submittedAt, tz)}</span>
                     <span className="mt-1.5 flex items-center gap-1.5 text-[12px] text-muted">Email <EmailBadge email={a.confirmationEmail} /></span>
                   </button>
-                  {manage && (
+                  {(canSpam || canTrash) && (
                     <span className="flex flex-col">
-                      <IconAction danger label={`Mark ${a.name}'s enquiry as spam`} onClick={() => setSpamming(a)}><ShieldAlert className="size-4" /></IconAction>
-                      <IconAction danger label={`Move ${a.name}'s enquiry to Trash`} onClick={() => setTrashing(a)}><Trash2 className="size-4" /></IconAction>
+                      {canSpam && <IconAction danger label={`Mark ${a.name}'s enquiry as spam`} onClick={() => setSpamming(a)}><ShieldAlert className="size-4" /></IconAction>}
+                      {canTrash && <IconAction danger label={`Move ${a.name}'s enquiry to Trash`} onClick={() => setTrashing(a)}><Trash2 className="size-4" /></IconAction>}
                     </span>
                   )}
                 </li>

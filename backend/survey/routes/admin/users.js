@@ -1,5 +1,4 @@
-// Audit log. (Admin accounts are no longer managed here: the single Super Admin signs in
-// with the ADMIN_EMAIL / ADMIN_PASS environment variables — see lib/envAdmin.js.)
+// Audit log (Super Admin only). Admin accounts are managed in routes/admin/accounts.js.
 
 import express from "express";
 import { z } from "zod";

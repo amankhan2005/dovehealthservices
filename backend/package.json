@@ -13,6 +13,8 @@
     "survey:seed-demo": "node survey/scripts/seed-demo.js",
     "survey:tick": "node survey/scripts/tick.js",
     "survey:reset-admin-2fa": "node survey/scripts/reset-admin-2fa.js",
+    "survey:reset-admin-password": "node survey/scripts/reset-admin-password.js",
+    "seed:super-admin": "node survey/scripts/seed-super-admin.js",
     "appointments:import-enquiries": "node survey/scripts/import-enquiries.js"
   },
   "keywords": [],

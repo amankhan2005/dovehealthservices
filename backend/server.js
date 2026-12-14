@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 const { default: mongoose } = await import("mongoose");
+const { connectMongo } = await import("./config/db.js");
 const { createApp } = await import("./app.js");
 const { initSurvey, stopScheduler } = await import("./survey/index.js");
 const { startAppointmentMaintenance } = await import("./survey/services/appointments.js");
@@ -20,12 +21,8 @@ async function startServer() {
     if (!MONGO_URI) {
       console.log("⚠️ MongoDB disabled (No URI)");
     } else {
-      if (MONGO_URI.startsWith("mongodb+srv://")) {
-        // Never log the URI itself.
-        console.warn("⚠️ MONGO_URI uses mongodb+srv:// — affected by GHSA-qmhq-mh7j-xr7c on MongoDB driver 6.x. Switch to the standard mongodb:// connection string (SECURITY.md §2).");
-      }
       console.log("🔌 Connecting MongoDB...");
-      await mongoose.connect(MONGO_URI);
+      await connectMongo(MONGO_URI); // warns about mongodb+srv:// (never logs the URI)
       console.log("✅ MongoDB Connected");
       // Survey defaults + background scheduler (SURVEY_SCHEDULER_ENABLED=false to run it in a separate worker).
       await initSurvey();

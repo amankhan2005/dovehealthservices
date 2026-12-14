@@ -2,11 +2,11 @@
 // Mounted by the main Express app at /api/survey.
 
 import express from "express";
-import { config, validateConfig } from "./config.js";
+import { adminEmailReadiness, config, validateConfig } from "./config.js";
 import { errorHandler } from "./lib/http.js";
-import { originGuard, requireAdmin, requirePasswordCurrent, requireTwoFactorSetup } from "./middleware/auth.js";
+import { originGuard, requireAdmin, requirePasswordCurrent, requirePermission, requireTwoFactorSetup } from "./middleware/auth.js";
 import { requireNetlifyProxy } from "./middleware/proxy.js";
-import { warnIfMisconfigured } from "./lib/envAdmin.js";
+import { checkSuperAdmin } from "./services/adminAccounts.js";
 import { adminLimiter } from "./middleware/rateLimits.js";
 import publicRoutes from "./routes/public.js";
 import authRoutes from "./routes/auth.js";
@@ -19,6 +19,7 @@ import userRoutes from "./routes/admin/users.js";
 import managementRoutes from "./routes/admin/management.js";
 import appointmentRoutes from "./routes/admin/appointments.js";
 import employeePortalRoutes from "./routes/admin/employeePortal.js";
+import accountRoutes from "./routes/admin/accounts.js";
 import employeeRoutes from "./routes/employee.js";
 import { employeeOriginGuard } from "./middleware/employeeAuth.js";
 import { ensureEmployeeForms } from "./services/employeeForms.js";
@@ -42,9 +43,6 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
     return router;
   }
 
-  // Super Admin credentials come from ADMIN_EMAIL / ADMIN_PASS: say so at start-up if missing.
-  warnIfMisconfigured();
-
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
@@ -59,7 +57,7 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
 
   const admin = express.Router();
   admin.use(requireNetlifyProxy, adminLimiter, originGuard(isAllowedOrigin), express.json({ limit: "2mb" }), requireAdmin, requirePasswordCurrent, requireTwoFactorSetup);
-  admin.get("/system", async (req, res, next) => {
+  admin.get("/system", requirePermission("system:read"), async (req, res, next) => {
     try {
       const sources = await SchedulerStatus.find({}).lean();
       const last = sources.reduce((a, s) => (!a || (s.lastSuccessAt && s.lastSuccessAt > a) ? s.lastSuccessAt : a), null);
@@ -83,7 +81,7 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
       next(err);
     }
   });
-  admin.use(insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes, employeePortalRoutes);
+  admin.use(insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes, employeePortalRoutes, accountRoutes);
   router.use("/admin", admin);
 
   router.use((req, res) => res.status(404).json({ ok: false, message: "Not found." }));
@@ -94,6 +92,11 @@ export function createSurveyRouter({ isAllowedOrigin = () => false } = {}) {
 // Call after MongoDB is connected.
 export async function initSurvey({ scheduler = config.schedulerEnabled, source = "in-process" } = {}) {
   if (!surveyConfigured) return;
+  // Creates nothing: the Super Admin is made once with `npm run seed:super-admin`. Warns if it
+  // is missing and switches off a Super Admin password that is the website tool's ADMIN_PASS.
+  await checkSuperAdmin();
+  const email = adminEmailReadiness();
+  if (!email.ready) console.warn(`[admin] Admin Panel emails can't be delivered yet:\n  - ${email.problems.join("\n  - ")}`);
   await ensureSurveyDefaults();
   await ensureEmployeeForms();
   if (scheduler) startScheduler({ source });

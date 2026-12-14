@@ -17,6 +17,7 @@ import questionRoutes from "../routes/admin/questions.js";
 import recipientRoutes from "../routes/admin/recipients.js";
 import campaignRoutes from "../routes/admin/campaigns.js";
 import userRoutes from "../routes/admin/users.js";
+import accountRoutes from "../routes/admin/accounts.js";
 import managementRoutes from "../routes/admin/management.js";
 import appointmentRoutes from "../routes/admin/appointments.js";
 
@@ -25,7 +26,7 @@ const PASSWORD = "Audit-passphrase-2026";
 const tokens = {};
 const OID = "0123456789abcdef01234567";
 
-// The Super Admin (ADMIN_EMAIL / ADMIN_PASS); each call is a separate session. Sensitive
+// The seeded Super Admin (helpers.ADMIN); each call is a separate session. Sensitive
 // actions confirm the password automatically, as the dashboard would ask.
 async function login() {
   return t.signInAdmin({ autoReauth: true });
@@ -33,7 +34,7 @@ async function login() {
 
 function adminRoutes() {
   const out = [{ method: "GET", path: "/system" }];
-  for (const router of [insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes]) {
+  for (const router of [insightRoutes, questionRoutes, recipientRoutes, campaignRoutes, userRoutes, managementRoutes, appointmentRoutes, accountRoutes]) {
     for (const layer of router.stack.filter((l) => l.route)) {
       for (const method of Object.keys(layer.route.methods)) {
         const path = layer.route.path
@@ -67,7 +68,7 @@ before(async () => {
   // submissions without an invitation. The shipped default is invitation-only.
   await Survey.updateOne({ type: "employee" }, { $set: { allowPublicResponses: true } });
   tokens.super = await login();
-  // Super Admin is the only role; extra accounts check that any Super Admin has full access.
+  // Extra sessions of the Super Admin account.
   tokens.admin3 = await login();
   tokens.admin2 = await login();
 });

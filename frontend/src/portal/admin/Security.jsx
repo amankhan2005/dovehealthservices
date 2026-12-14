@@ -1,11 +1,13 @@
-// Security settings: sign-in credentials note, session limits and two-factor sign-in.
-// Opened from the sidebar's user card (replaces the former Account page). When two-factor
-// sign-in is required by policy, AdminLayout shows the panel as a set-up step instead.
+// Account & security: change password, session limits and two-factor sign-in. Opened from
+// the sidebar's user card and the top bar's avatar. AdminLayout also shows the password panel
+// as the mandatory first step after signing in with a temporary password, and the two-factor
+// panel as a set-up step when two-factor sign-in is required by policy.
 import { useMemo, useState } from "react";
 import { Copy, KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { api } from "../lib/api";
 import { generateQrMatrix } from "../../components/employee/qrEncoder"; // shared with the website's employee page
 import { useAuth } from "./AuthContext";
+import { PasswordInput, PasswordRules } from "./PasswordFields";
 import { Badge, Button, ErrorState, Field, Modal, Notice, Panel, useToast } from "../components/ui";
 
 function QrCode({ value, size = 184 }) {
@@ -98,7 +100,7 @@ export function TwoFactorPanel() {
               ? "Signing in needs your password and a code from your authenticator app."
               : "Add a second step to signing in: a 6-digit code from an authenticator app on your phone (for example Google Authenticator, Microsoft Authenticator or 1Password)."}
           </p>
-          {policy?.twoFactorSetupRequired && <Notice tone="warn">Two-factor sign-in is required for Super Admins. Set it up to continue.</Notice>}
+          {policy?.twoFactorSetupRequired && <Notice tone="warn">Two-factor sign-in is required for every admin account on this server. Set it up to continue.</Notice>}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => setStep("password")}><Smartphone className="size-4" /> {enabled ? "Set up on a new phone" : "Set up two-factor sign-in"}</Button>
             {enabled && !policy?.twoFactorRequired && <Button size="sm" variant="secondary" onClick={() => setStep("disable")}>Turn off</Button>}
@@ -157,22 +159,70 @@ export function TwoFactorPanel() {
   );
 }
 
+// Change your own password. `firstLogin`: replacing a temporary password (can't be skipped).
+export function ChangePasswordPanel({ firstLogin = false, onDone }) {
+  const { changePassword } = useAuth();
+  const toast = useToast();
+  const [form, setForm] = useState({ current: "", next: "", confirm: "" });
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const mismatch = form.confirm && form.next !== form.confirm;
+
+  async function submit(e) {
+    e.preventDefault();
+    setError(null);
+    if (!form.current || !form.next) return setError({ message: "Fill in every field." });
+    if (form.next !== form.confirm) return setError({ message: "The new passwords don't match.", errors: { confirmPassword: "Doesn't match the new password." } });
+    setBusy(true);
+    try {
+      await changePassword(form.current, form.next, form.confirm);
+      setForm({ current: "", next: "", confirm: "" });
+      toast(firstLogin ? "Password set. Welcome to the Admin Panel." : "Password changed. Your other sessions were signed out.");
+      onDone?.();
+    } catch (err) {
+      setError(err);
+      // Clear the current password only when it was wrong (not for a too-weak new password).
+      if (err.errors?.currentPassword) setForm((f) => ({ ...f, current: "" }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const fieldErr = error?.errors || {};
+  return (
+    <Panel title={firstLogin ? "Choose your password" : "Change password"} actions={<KeyRound className="size-4 text-muted" aria-hidden="true" />}>
+      <form onSubmit={submit} className="space-y-4" noValidate>
+        {firstLogin && <Notice tone="info">You signed in with a temporary password. Choose your own password to continue. The temporary password stops working once you do.</Notice>}
+        <Field label={firstLogin ? "Temporary password" : "Current password"} error={fieldErr.currentPassword}>
+          {(p) => <PasswordInput id={p.id} describedBy={p["aria-describedby"]} invalid={p["aria-invalid"]} autoComplete="current-password" autoFocus value={form.current} onChange={set("current")} />}
+        </Field>
+        <Field label="New password" error={fieldErr.newPassword}>
+          {(p) => <PasswordInput id={p.id} describedBy={p["aria-describedby"]} invalid={p["aria-invalid"]} autoComplete="new-password" value={form.next} onChange={set("next")} />}
+        </Field>
+        <PasswordRules value={form.next} />
+        <Field label="Confirm new password" error={fieldErr.confirmPassword || (mismatch ? "Doesn't match the new password." : undefined)}>
+          {(p) => <PasswordInput id={p.id} describedBy={p["aria-describedby"]} invalid={p["aria-invalid"]} autoComplete="new-password" value={form.confirm} onChange={set("confirm")} />}
+        </Field>
+        {error && !Object.keys(fieldErr).length && <ErrorState error={error} compact />}
+        {!firstLogin && <p className="text-[12.5px] text-muted">Changing your password signs you out everywhere else.</p>}
+        <Button type="submit" loading={busy}><KeyRound className="size-4" /> {firstLogin ? "Set password and continue" : "Change password"}</Button>
+      </form>
+    </Panel>
+  );
+}
+
 export function SecurityDialog({ open, onClose }) {
   const { user, policy } = useAuth();
   if (!open) return null;
   return (
-    <Modal open={open} onClose={onClose} size="lg" title="Security" description={`Signed in as ${user?.email || ""}`}>
+    <Modal open={open} onClose={onClose} size="lg" title="Account & security" description={`Signed in as ${user?.email || ""}`}>
       <div className="grid gap-5">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-xl border border-line bg-paper p-4 text-[13.5px]">
-            <p className="mb-1.5 flex items-center gap-2 font-semibold text-ink"><KeyRound className="size-4 text-brand" aria-hidden="true" /> Sign-in credentials</p>
-            <p>The Super Admin email and password are set in the server configuration on Render, not in this dashboard. Changing the password there ends every signed-in session.</p>
-          </div>
-          <div className="rounded-xl border border-line bg-paper p-4 text-[13.5px]">
-            <p className="mb-1.5 flex items-center gap-2 font-semibold text-ink"><ShieldCheck className="size-4 text-brand" aria-hidden="true" /> Session</p>
-            <p>Sessions end after {policy?.sessionIdleMinutes || 30} minutes of inactivity or {policy?.sessionHours || 8} hours. Showing or exporting full contact details and sending emails ask for your password each time.</p>
-          </div>
+        <div className="rounded-xl border border-line bg-paper p-4 text-[13.5px]">
+          <p className="mb-1.5 flex items-center gap-2 font-semibold text-ink"><ShieldCheck className="size-4 text-brand" aria-hidden="true" /> Session</p>
+          <p>Sessions end after {policy?.sessionIdleMinutes || 30} minutes of inactivity or {policy?.sessionHours || 8} hours. Sensitive actions (full contact details, exports, permanent deletion, account changes) ask for your password each time.</p>
         </div>
+        <ChangePasswordPanel />
         <TwoFactorPanel />
       </div>
     </Modal>

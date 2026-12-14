@@ -12,22 +12,34 @@ process.env.SURVEY_SCHEDULER_ENABLED = "false";
 process.env.SURVEY_PUBLIC_URL = "https://site.test/survey";
 process.env.RESEND_WEBHOOK_SECRET = `whsec_${crypto.randomBytes(24).toString("base64")}`;
 process.env.SURVEY_MAX_LOGIN_ATTEMPTS = "5";
+// Every test request comes from 127.0.0.1, so its per-IP sign-in budget is raised here; the
+// throttle tests restore the production value (50) for themselves.
+process.env.SURVEY_LOGIN_IP_LIMIT = "1000";
 // Feature suites submit the same email repeatedly; the duplicate guards are tested on their own.
 process.env.SURVEY_RESUBMIT_HOURS = "0";
 process.env.SURVEY_LINK_RESEND_HOURS = "0";
 // Existing website settings, set explicitly so tests never pick up real values:
 // an empty Resend key guarantees the website's mailer cannot send anything.
 process.env.RESEND_API_KEY = "";
+// The website content tool's credentials (x-admin-user / x-admin-pass) — never the Admin Panel's.
 process.env.ADMIN_USER = "site-admin-test";
 process.env.ADMIN_PASS = "site-admin-pass-test-123";
-process.env.ADMIN_EMAIL = "admin@test.invalid";
+// The website's notification inbox (contact form, appointment requests). Not an Admin Panel
+// account: the Super Admin below is a different address, created by the seed script's function.
+process.env.ADMIN_EMAIL = "team-inbox@test.invalid";
+// No longer read by the Admin Panel (the seed tests set it to show nothing is created from it).
+delete process.env.SUPER_ADMIN_BOOTSTRAP_PASSWORD;
 process.env.RECEIVER_EMAIL = "receiver@test.invalid";
 // Employee survey links (invitations, "Send survey link") point to the employee portal.
 // A test file can set its own value (or "") before importing this module.
 process.env.EMPLOYEE_PORTAL_URL ??= "https://employee.site.test";
 
-// The Super Admin signs in with these (ADMIN_EMAIL / ADMIN_PASS above): no seeded account.
-export const ADMIN = { email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASS };
+// The Super Admin, created by seedSuperAdmin (npm run seed:super-admin) with SEED_PASSWORD as
+// its temporary password, after the first sign-in replaced it with ADMIN.password
+// (startTestServer does both steps). Deliberately different from the website tool's ADMIN_PASS.
+export const ADMIN = { email: "admin@test.invalid", password: "Lantern-Quorum-Test-2741" };
+export const SEED_PASSWORD = "Seeded-Orchid-Test-5183";
+export const WEBSITE_TOOL = { user: process.env.ADMIN_USER, pass: process.env.ADMIN_PASS };
 
 const { MongoMemoryServer } = await import("mongodb-memory-server-core");
 const { SESSION_COOKIE } = await import("../config.js");
@@ -43,6 +55,17 @@ export function formProof(form = "book", { issuedMsAgo = 60_000 } = {}) {
   return { formToken: token, captchaAnswer: String(challenge.op === "+" ? challenge.a + challenge.b : challenge.a - challenge.b) };
 }
 
+// What the mandatory first password change does to the seeded Super Admin account.
+export async function completeSuperAdminFirstSignIn(password = ADMIN.password) {
+  const { AdminUser } = await import("../models/index.js");
+  const { hashPassword } = await import("../lib/passwords.js");
+  const now = new Date();
+  await AdminUser.updateOne(
+    { email: ADMIN.email, role: "super_admin" },
+    { $set: { passwordHash: await hashPassword(password), mustChangePassword: false, tempPasswordExpiresAt: null, tempPasswordSource: "", status: "active", active: true, activatedAt: now, passwordChangedAt: now } }
+  );
+}
+
 export async function startTestServer() {
   const mongo = await MongoMemoryServer.create(
     process.env.MONGOMS_SYSTEM_BINARY ? {} : { binary: { version: "8.2.6" } }
@@ -51,6 +74,11 @@ export async function startTestServer() {
   await initSurvey({ scheduler: false });
   // Make sure unique indexes exist before tests rely on them.
   await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
+  // The one-time seed (what npm run seed:super-admin does), then the first sign-in's forced
+  // password change (choosing ADMIN.password).
+  const { seedSuperAdmin } = await import("../services/adminAccounts.js");
+  await seedSuperAdmin({ email: ADMIN.email, name: "Super Admin", password: SEED_PASSWORD });
+  await completeSuperAdminFirstSignIn();
   const app = createApp();
   const server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));

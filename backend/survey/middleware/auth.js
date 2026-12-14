@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import { config, SESSION_COOKIE } from "../config.js";
 import { AdminSession, AdminUser } from "../models/index.js";
-import { can, isSuperAdmin, permissionsFor } from "../lib/permissions.js";
-import { credentialTag, envAdmin, warnIfMisconfigured } from "../lib/envAdmin.js";
+import { can, permissionsFor } from "../lib/permissions.js";
+import { accessProblem, sessionTag } from "../services/adminAccounts.js";
 
 const TOUCH_EVERY_MS = 60_000;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -133,15 +133,14 @@ export async function requireAdmin(req, res, next) {
       return expired(res);
     }
 
-    // The session must belong to the ADMIN_EMAIL profile and have been issued under the
-    // current ADMIN_EMAIL / ADMIN_PASS: changing either in the server environment ends it.
-    // Database accounts from earlier versions (other emails, retired roles) are refused.
-    if (!warnIfMisconfigured() || !session.credentialTag || session.credentialTag !== credentialTag()) {
-      return expired(res);
-    }
-    const user = await AdminUser.findById(payload.sub);
-    if (!user || user.email !== envAdmin().email || !user.active || !isSuperAdmin(user)) {
-      return res.status(401).json({ ok: false, message: "This account is not active." });
+    // The account must still be allowed in (MongoDB account, current role, not disabled, a
+    // temporary password not expired, linked employee still active), and the session must
+    // have been issued under its CURRENT password: any password change ends every session.
+    const user = await AdminUser.findById(payload.sub).select("+passwordHash");
+    if (!user || !session.credentialTag || session.credentialTag !== sessionTag(user)) return expired(res);
+    const problem = await accessProblem(user, new Date(now));
+    if (problem) {
+      return res.status(401).json({ ok: false, ...(problem.code ? { code: problem.code } : {}), message: problem.code ? problem.message : "This account is not active." });
     }
 
     if (!SAFE_METHODS.has(req.method) && !csrfValid(req, session)) {
@@ -161,7 +160,8 @@ export async function requireAdmin(req, res, next) {
   }
 }
 
-// Until a temporary password is replaced, only account endpoints are reachable.
+// Until a temporary password is replaced, only sign-out, /auth/me and the password change
+// are reachable: every Admin Panel API (and step-up / two-factor set-up) is refused.
 export function requirePasswordCurrent(req, res, next) {
   if (req.admin?.mustChangePassword) {
     return res.status(403).json({

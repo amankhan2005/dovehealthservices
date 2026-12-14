@@ -26,7 +26,10 @@ cp .env.example .env               # then fill in the values below
 npm run survey:gen-secrets         # prints SURVEY_JWT_SECRET / SURVEY_DATA_ENCRYPTION_KEY / SURVEY_DATA_HASH_KEY
 npm run dev                        # http://localhost:10000
 
-# Dashboard sign-in: set ADMIN_EMAIL and ADMIN_PASS (12+ characters) in .env — no account to create.
+# Dashboard sign-in: after the API has started once, create the Super Admin in MongoDB (once).
+# The script reads only MONGO_URI from the environment (not .env) and asks for the email and a
+# temporary password at its prompts. Sign in within 24 hours and choose your own password.
+MONGO_URI=mongodb://127.0.0.1:27017/dove npm run seed:super-admin
 
 # Optional, development only: sample data so the dashboard has something to show.
 # Refuses to run in production or against a non-local database.
@@ -75,7 +78,7 @@ MongoDB collections (all prefixed `survey_`, separate from the website's collect
 
 | Collection | Contents |
 |---|---|
-| `survey_admin_users` | Dashboard accounts: bcrypt (12 rounds) password hash, role, contact-access flag, lockout counters |
+| `survey_admin_users` | Admin Panel accounts: bcrypt (cost 12) password hash, role (`super_admin`/`admin`/`manager`), status, linked employee, temporary-password expiry, invitation state, lockout counters, 2FA (encrypted) |
 | `survey_admin_sessions` | One record per sign-in; revocable; TTL index removes expired sessions |
 | `survey_definitions` | One per audience (`employee`, `client`): title, intro, privacy notice, sensitive-concerns text, scale labels, open/invitation-only |
 | `survey_questions` | Questions with type (`rating`, `single_choice`, `multi_choice`, `text`), options, required/enabled, order, **version** |
@@ -94,35 +97,175 @@ runs; unique `invitation` on responses (one response per invitation link); uniqu
 Editing a question increments its version; responses keep the wording they were answered with.
 Questions with answers can't change type and are archived rather than deleted.
 
-## 4. Admin accounts (one role: Super Admin)
+## 4. Admin accounts and roles (MongoDB)
 
-The dashboard at `/admin` has exactly one role, **Super Admin**, with full access: all employee
-and client responses, full names and emails, analytics and reports, CSV/Excel exports, questions,
-survey and invitation settings, campaigns and the audit log.
+Every Admin Panel user has their own account in MongoDB (`survey_admin_users`) and signs in with
+their own email and password. Passwords are stored only as bcrypt hashes (cost 12, over a SHA-256
+pre-hash so long passphrases aren't truncated); they are never returned by the API, logged, or
+kept in the browser. Sessions are HttpOnly, Secure, SameSite=Strict `__Host-` cookies with a
+server-side record; state-changing requests need the per-session CSRF token and an allowed origin.
 
-Emails are masked in lists by default (`abc***@gmail.com` / `+1 (***) ***-1234`). Revealing a full
-email (a short reason is required) and exporting with full contacts are recorded in the audit log.
+### Roles (enforced on the server for every endpoint — `lib/permissions.js`)
 
-**Sign-in credentials come only from the server environment:**
-
-| Variable | Used for |
+| Role | Access |
 |---|---|
-| `ADMIN_EMAIL` | The Super Admin's sign-in email (case and spaces are ignored). Also the inbox for the main website's contact, enquiry and appointment notifications. |
-| `ADMIN_PASS` | The Super Admin's password, at least 12 characters. Also the website content tool's `x-admin-pass`. |
+| **Super Admin** | Everything, plus **Admin & Manager Management** (create, promote, change role, disable/reactivate, reset passwords) and the audit log. |
+| **Admin** | The whole business Admin Panel: dashboard, analytics, appointments and enquiries including Spam, Trash, permanent deletion and confirmation-email retries, surveys, questions, recipients, campaigns, employee portal, exports. No account management, no audit log. |
+| **Manager** | Appointments and enquiries only: view them (with the customer details needed to follow up), change status, see confirmation-email status. Spam and Trash items don't exist for a Manager (404 even by id); no deletion, email retries, dashboard, analytics, settings or any other section. |
 
-- Nothing is seeded or created by hand. At the first sign-in the API creates a password-free
-  profile for `ADMIN_EMAIL` in MongoDB (it holds lockout, two-factor and audit references — never
-  the password or a hash of it).
-- If either variable is missing, or `ADMIN_PASS` is shorter than 12 characters, sign-in returns
-  `503` and the server log says which variable to fix (never its value).
-- Changing `ADMIN_PASS` or `ADMIN_EMAIL` and redeploying ends every signed-in session.
-- 5 failed sign-ins (password or 2FA code) lock sign-in for 15 minutes; sign-in is also rate
-  limited per IP.
-- Database accounts from earlier versions (other emails, `hr_admin`/`viewer` roles) are left in
-  place (nothing is deleted) but can't sign in.
-- Lost authenticator: use a recovery code, or run `npm run survey:reset-admin-2fa` in Render Shell
-  (asks you to type the database name; turns two-factor sign-in off for `ADMIN_EMAIL` and ends its
-  sessions).
+Hiding a menu item is never the only protection: a Manager calling any other endpoint directly
+gets `403` (or `404` for Spam/Trash records). Retired roles (`hr_admin`, `viewer`) get nothing.
+
+### First Super Admin (one-time seed script; no environment variables)
+
+The Super Admin is created **once, directly in MongoDB**, with an interactive script. The Admin
+Panel reads no credential from the environment: `ADMIN_EMAIL` is only the website's notification
+inbox, and `ADMIN_USER` / `ADMIN_PASS` belong only to the website content tool (`x-admin-user` /
+`x-admin-pass`). The Admin Panel never signs anyone in with them, never copies them, and refuses
+`ADMIN_PASS` as a Super Admin password (seed script, password change, reset link, CLI).
+
+```bash
+npm run seed:super-admin          # Render Shell: MONGO_URI is already set
+```
+
+Run it after the API on this version has started once against the database (its start-up builds
+the indexes; the script refuses to run without them). In an interactive terminal only — the
+email, name and password are typed at its prompts, never passed in arguments, pipes, files or
+environment variables, so they don't end up in shell history or the service's settings:
+
+1. It shows the target database (hosts and name — never credentials or the connection string) and
+   asks you to type the database name to continue.
+2. If the previous (ENV-based) version's Super Admin profile is in the database, it says so: enter
+   that same email to keep its two-factor set-up and audit history (it is upgraded in place).
+3. It asks for the Super Admin's email and name, then a **temporary** password twice, hidden. The
+   password must pass the rules below and must not be `ADMIN_PASS`; three tries.
+4. It shows the email and database and asks you to type `yes`.
+
+It stores only the password's bcrypt hash, the role `super_admin` (permissions come from the role)
+and a 24-hour expiry. The temporary password signs in only to choose a new password (every other
+API returns `PASSWORD_CHANGE_REQUIRED`; 2FA, if already set up, is still required). The script
+prints no password, hash or connection string, and records `auth.super_admin_seeded` in the audit
+log.
+
+- **Idempotent:** if a Super Admin already exists, the script changes nothing — not its password,
+  two-factor set-up or history — whatever email is typed, and stops before asking for anything.
+  The unique `bootstrapKey` and email indexes make a second Super Admin impossible, even with two
+  runs at the same moment. An Admin's or Manager's email is refused.
+- **Start-up creates nothing.** If there is no Super Admin, the log says
+  `No Super Admin account exists yet … npm run seed:super-admin`. If the Super Admin's password is
+  the website tool's `ADMIN_PASS` (it can only get there if `ADMIN_PASS` is later changed to it),
+  start-up switches it off and ends its sessions; if the account has no usable password (after a
+  rollback), the log names the break-glass command.
+- **Temporary password expired unused, or lost:** the seed script won't touch an existing Super
+  Admin; use `npm run survey:reset-admin-password -- --email <Super Admin email>` (same prompts,
+  keeps 2FA and history).
+- Records from earlier versions (other emails, retired roles, old seeded accounts) are left in
+  place and can't sign in (only `authVersion: 2` accounts can).
+- Super Admin accounts can't be disabled, demoted or reset from the dashboard (nor can you change
+  your own account there), so the last Super Admin can't be removed by accident.
+
+### Admin & Manager Management (Super Admin → Administration)
+
+1. Search the employee list (staff who signed in to the employee portal with their company Google
+   account — only `EMPLOYEE_ALLOWED_EMAIL_DOMAINS` addresses qualify; never a customer or public
+   address) by name or company email.
+2. **Promote to Admin / Manager** → confirm → enter your password. The account is linked to that
+   employee and uses their company email as the login. One account per employee and per email.
+3. A random temporary password (~114 bits) is emailed to them with the login email, the sign-in
+   URL and instructions. It is stored only as a hash, after the email was accepted; it never
+   appears in API responses, logs or the browser. It expires after **24 hours** if unused.
+4. If the email can't be sent (provider error, or `log` transport), the account stays unusable
+   and shows *Invitation not sent* with **Retry invitation**.
+5. At first sign-in they must choose their own password before anything else works (every other
+   API returns `PASSWORD_CHANGE_REQUIRED`). The temporary password then stops working, all
+   sessions end and a new one starts; the account becomes **Active**.
+
+Also: **Change to Admin / Manager** (ends their sessions so the new access applies at once),
+**Disable / Reactivate** (disabling ends their sessions), **Reset password** (emails a new
+temporary password; the old password stops working). Switching an employee off in *Employee
+portal* also ends their admin access. Every change asks for your password and is audit-logged.
+
+### Admin Panel emails in production (invitations, temporary passwords, reset links)
+
+All three go through Resend with the website's settings, like appointment confirmations:
+
+| Variable | Production value |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `RESEND_API_KEY` | a Resend API key with *sending* access (with `NODE_ENV=production` this alone turns delivery on) |
+| `EMAIL_FROM` | an address on a domain **verified in Resend**, e.g. `Dove Health <admin@dovehealthservices.com>`. Unset falls back to Resend's test sender `onboarding@resend.dev`, which only delivers to the Resend account owner — staff would get nothing. |
+| `ADMIN_INVITE_EMAIL_TRANSPORT` | optional; leave unset (follows `APPOINTMENT_EMAIL_TRANSPORT`, else `resend` in production with a key). `log` turns Admin Panel emails off. |
+| `ADMIN_PANEL_LOGIN_URL` | optional; the sign-in link in invitations, and the origin of reset links. Default `https://<main website>/admin/login` from `SURVEY_PUBLIC_URL`. Must be `https://`. |
+| `SURVEY_PUBLIC_URL` | `https://dovehealthservices.com/survey` (already required) |
+
+The API checks this at start-up (`[admin] Admin Panel emails can't be delivered yet: …`, names
+only) and the Super Admin sees the same warning in *Admin & Managers*. It is not a start-up
+error: the rest of the portal keeps working.
+
+When delivery fails, nobody is left with an unusable account without a visible way out:
+
+| Email | On failure |
+| --- | --- |
+| Invitation (new Admin / Manager) | No password is stored; the account stays *pending* and shows **Invitation not sent** with the provider's error and **Retry invitation**. |
+| Temporary password (Super Admin → Reset password) | The current password keeps working; the Super Admin sees the error and can retry. |
+| Invitation not used within 24 h | Shown as **Invitation expired** with **Resend invitation**. |
+| Forgot password link | The link is deleted, the current password keeps working, the person sees the usual generic answer; recorded as `auth.password_reset_requested` / `email_failed` in the audit log. A Super Admin can use **Reset password**. |
+| Super Admin's own password | No email involved: `npm run seed:super-admin` (first time) or the break-glass CLI. |
+
+### Passwords
+
+- **Change password:** every user, from the sidebar's account card → *Account & password*.
+  Needs the current password; the new one must have 12–128 characters, three of
+  lowercase/uppercase/digit/symbol, no common words, name or email, not the current password.
+  All other sessions end.
+- **Sign-in throttling** (`services/loginThrottle.js`, counts in MongoDB, keys are HMACs — no
+  email or IP stored). Failed sign-ins are counted, each in a 15-minute window, per:
+  - **IP + account** — 5 failures (`SURVEY_MAX_LOGIN_ATTEMPTS`) block that account from that
+    network for 1 min, then 2, 4, 8, 15 (`SURVEY_LOCKOUT_MINUTES`) on each further lock;
+  - **account, from any IP** — 20 failures (`SURVEY_LOGIN_ACCOUNT_LIMIT`) block it everywhere for
+    5 min, doubling up to 60;
+  - **IP, any account** — 50 failures (`SURVEY_LOGIN_IP_LIMIT`) block that network for 15 min,
+    doubling up to 60 (password spraying).
+
+  So one person's typos never block colleagues on the same office IP, and a guesser on another
+  network blocks only themselves (failed guesses no longer sign the real user out). Unknown emails
+  are counted exactly like real ones and every block gets the same `429` "Too many sign-in
+  attempts…" answer, so nothing reveals whether an account exists. A correct password clears that
+  IP + account count; a completed password reset, a new temporary password from a Super Admin or
+  the CLI lifts every block on the account. Per-IP request limits remain as a flood backstop.
+- Wrong 2FA codes, re-authentication passwords or current passwords (when changing it) — people
+  who already passed a step — lock that account after 5 for 15 minutes and end its sessions; the
+  re-authentication and password-change limits are counted per account, not per IP.
+- **Forgot password (self-service):** *Forgot password?* on the sign-in page. The API gives the
+  same answer for every email and does the work after answering (no account enumeration by
+  content or timing). Active accounts get a single-use link valid for **15 minutes**
+  (`/admin/reset-password#token=…` — the token is in the URL fragment, so it never reaches server
+  logs). Only its SHA-256 hash is stored (`survey_admin_password_resets`, TTL-indexed); a newer
+  link closes older ones; at most 3 links per account per hour, plus per-IP flood limits (30
+  requests / 15 min; 60 failed link checks / 15 min — the 256-bit tokens can't be guessed).
+  Resetting ends every session of the account; 2FA, if on, is still required at sign-in. Disabled
+  and never-activated (invited) accounts get no link. In `log` email mode nothing is sent and the
+  link is never printed.
+- **Super Admin reset of someone else:** *Reset password* (emails a temporary password). If the
+  **Super Admin** can't use the email link either, run in Render Shell: `npm run survey:reset-admin-password -- --email <their email>` (asks
+  you to type the database name and a temporary password, hidden; it must be changed at sign-in).
+- **Lost authenticator:** use a recovery code, or `npm run survey:reset-admin-2fa -- --email <email>`.
+
+### Rollback
+
+The change is additive: no record is deleted (`survey_admin_login_throttle` and
+`survey_admin_password_resets` are new collections that the previous version ignores). To roll
+back, redeploy the previous commit with `ADMIN_EMAIL` / `ADMIN_PASS` still set (they are unchanged
+— the website uses them):
+
+- The previous version signs the Super Admin in with `ADMIN_EMAIL` / `ADMIN_PASS` again (that's
+  how it works — the credential overlap returns while rolled back) and refuses every other
+  account: Admins and Managers can't sign in until you roll forward.
+- If the seeded Super Admin's email is `ADMIN_EMAIL`, the previous version overwrites its stored
+  password hash with its placeholder. After rolling forward, start-up logs that the Super Admin
+  has no usable password: run `npm run survey:reset-admin-password -- --email <Super Admin email>`
+  in Render Shell (the account, 2FA and history are kept) and choose a new password at sign-in.
+  Admin / Manager accounts, roles and passwords are untouched.
 
 ## 4b. Survey management (dashboard → Surveys)
 
@@ -265,7 +408,8 @@ scheduler run has completed in 30 minutes.
    advisory GHSA-qmhq-mh7j-xr7c, which only applies to SRV lookups. Atlas shows the standard
    string under *Connect → Drivers* by choosing an older driver version. Never set `timeoutMS`
    in the connection string (advisory GHSA-77w5-j825-v4qm).
-4. Create the first super admin (section 4), sign in, review questions and privacy wording.
+4. Create the first Super Admin once with `npm run seed:super-admin` in Render Shell (section 4),
+   sign in, review questions and privacy wording.
 5. Health check: `GET /api/survey/public/health`.
 
 **Website (`frontend/`, survey portal in `frontend/src/portal/`)** — one Vite project, one Netlify
@@ -290,7 +434,8 @@ site, one domain:
   records hourly and logs the purge.
 - **Data-deletion requests:** delete the recipient (Recipients → Delete) and their responses
   (super admin → response → Delete). Both actions are audited.
-- **Routine:** rotate `ADMIN_PASS` when people with access change; review the audit log for
+- **Routine:** disable Admin/Manager accounts when people leave (or switch them off in Employee
+  portal); review the audit log for `admin_user.*` changes and
   `contact.revealed` and `export.responses` with `includeContacts`; watch campaign history for
   bounces; keep dependencies patched (`npm audit`).
 - **Key rotation:** `SURVEY_JWT_SECRET` can be rotated at any time (signs everyone out). Rotating
@@ -299,7 +444,7 @@ site, one domain:
 ## 9. Security measures (summary)
 
 Bcrypt password hashing; DB-backed revocable sessions with idle + absolute expiry; account
-lockout; a single Super Admin role checked on every admin endpoint (retired roles refused);
+lockout; Super Admin / Admin / Manager roles checked on every admin endpoint (retired roles refused);
 AES-256-GCM field encryption for contact data; masking in lists, exports and audit logs;
 zod validation and text sanitisation on all input; per-endpoint rate limits (submissions 60 per
 15 min per IP — sized for staff sharing one office network, configurable — login 10 per 15 min);
@@ -317,10 +462,15 @@ and operating procedures — and a compliance review is required before launch.
 Public (`/api/survey/public`): `GET /surveys/:type` · `GET /invitations/:token` ·
 `POST /surveys/:type/responses` · `GET /health`
 
-Auth (`/api/survey/auth`): `POST /login` · `POST /logout` · `GET /me` · `POST /change-password`
+Auth (`/api/survey/auth`): `POST /login` · `POST /login/2fa` · `POST /logout` · `GET /me` ·
+`POST /change-password` (`currentPassword`, `newPassword`, `confirmPassword`) · `POST /forgot-password` (`email`) ·
+`POST /reset-password/check` (`token`) · `POST /reset-password` (`token`, `newPassword`, `confirmPassword`) · `POST /reauth` · `POST /2fa/{setup,enable,disable}`
 
-Admin (`/api/survey/admin`, bearer token; permission in brackets):
-`GET /system` · `GET /overview` [analytics:read] ·
+Admin (`/api/survey/admin`, session cookie + CSRF header; permission in brackets):
+`GET /system` [system:read] · `GET /overview` [analytics:read] ·
+`GET /appointments`, `GET /appointments/:id` [appointments:read; `view=spam` needs appointments:spam, `view=trash` appointments:trash] · `PATCH /appointments/:id/status` [appointments:manage] ·
+`POST /appointments/:id/{spam,not-spam}` [appointments:spam] · `DELETE /appointments/:id`, `POST /appointments/:id/restore`, `DELETE /appointments/:id/permanent` [appointments:trash] · `POST /appointments/:id/confirmation-email` [appointments:email] ·
+`GET /accounts`, `GET /accounts/employees`, `POST /accounts`, `PATCH /accounts/:id/role`, `POST /accounts/:id/{disable,enable,temporary-password}` [admin_users:manage; changes need step-up] ·
 `GET /responses`, `GET /responses/:id` [responses:read] · `POST /responses/:id/reveal-contact` [contacts:reveal] · `DELETE /responses/:id` [responses:delete] ·
 `GET /analytics/:type`, `GET /analytics/compare` [analytics:read] ·
 `GET /exports/responses.csv|xlsx`, `GET /exports/analytics.xlsx` [reports:export; `includeContacts=true` needs contacts:reveal] ·

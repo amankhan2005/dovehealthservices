@@ -84,7 +84,7 @@ test("themes match on word starts only", () => {
   assert.equal(scheduling.averageRating, 2);
 });
 
-test("retry backoff grows; Super Admin is the only role with permissions", () => {
+test("retry backoff grows; Super Admin has every permission, retired roles none", () => {
   assert.ok(retryDelayMs(2) > retryDelayMs(1));
   const all = permissionsFor({ role: "super_admin" });
   for (const p of ["contacts:reveal", "audit:read", "reports:export", "campaigns:manage"]) assert.ok(all.includes(p), p);

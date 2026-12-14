@@ -10,6 +10,7 @@ import {
   Mail,
   ScrollText,
   SlidersHorizontal,
+  UserCog,
   Users,
 } from "lucide-react";
 
@@ -43,12 +44,21 @@ export const NAV = [
   {
     group: "Administration",
     items: [
+      { to: "/admin/accounts", label: "Admin & Managers", icon: UserCog, perm: "admin_users:manage", tile: "bg-linear-to-br from-fuchsia-500 to-purple-600", bar: "bg-fuchsia-400" },
       { to: "/admin/audit", label: "Audit log", icon: ScrollText, perm: "audit:read", tile: "bg-linear-to-br from-slate-500 to-slate-700", bar: "bg-slate-400" },
     ],
   },
 ];
 
 const ALL = NAV.flatMap((g) => g.items.map((i) => ({ ...i, group: g.group })));
+
+// Where a signed-in person lands: the first section their role may open (Super Admins and
+// Admins: Overview; Managers: Appointment Enquiries).
+export function homePath(can) {
+  return ALL.find((i) => can(i.perm))?.to || "/admin/appointments";
+}
+
+export const ROLE_LABEL = { super_admin: "Super Admin", admin: "Admin", manager: "Manager" };
 
 // The section a dashboard path belongs to (longest matching prefix; /admin only exact).
 export function sectionFor(pathname) {

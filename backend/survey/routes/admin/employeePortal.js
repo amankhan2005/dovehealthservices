@@ -9,12 +9,15 @@ import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { config, employeePortalOrigin, employeePortalProblems } from "../../config.js";
-import { EmployeeAccount, EmployeeForm, EmployeeFormState, EmployeeSession, EmployeeSubmission, FORM_RECURRENCE, Response } from "../../models/index.js";
-import { ah, badRequest, escapeRegex, notFound, parse } from "../../lib/http.js";
+import { AdminUser, EmployeeAccount, EmployeeForm, EmployeeFormState, EmployeeSession, EmployeeSubmission, FORM_RECURRENCE, Response } from "../../models/index.js";
+import { ah, badRequest, escapeRegex, forbidden, notFound, parse } from "../../lib/http.js";
+import { can } from "../../lib/permissions.js";
+import { AUTH_VERSION } from "../../models/AdminUser.js";
 import { decrypt } from "../../lib/crypto.js";
 import { redirectUri } from "../../lib/googleOidc.js";
 import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { audit } from "../../services/audit.js";
+import { revokeSessions } from "../../services/adminAccounts.js";
 import { clock, formStatus, withSurveyState } from "../../services/employeeForms.js";
 
 const router = express.Router();
@@ -228,11 +231,22 @@ router.patch(
     const { active } = parse(z.object({ active: z.boolean() }).strict(), req.body || {});
     const doc = await EmployeeAccount.findById(objectId(req.params.id));
     if (!doc) throw notFound("Employee not found.");
+    // Switching an employee off also ends their Admin Panel account (if they have one), so for
+    // them it is an account change: Super Admin only (Admins can't disable admin accounts).
+    if (!active && !can(req.admin, "admin_users:manage") && (await AdminUser.exists({ employee: doc._id, authVersion: AUTH_VERSION, status: { $ne: "disabled" } }))) {
+      throw forbidden("This employee has an Admin Panel account. Only a Super Admin can switch them off.");
+    }
     if (doc.active !== active) {
       doc.active = active;
       await doc.save();
       // Switching an account off ends its sessions straight away.
-      if (!active) await EmployeeSession.updateMany({ employee: doc._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+      // That includes Admin Panel sessions of a linked admin account, so restoring the employee
+      // later never brings an old admin session back: they sign in again.
+      if (!active) {
+        await EmployeeSession.updateMany({ employee: doc._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+        const linked = await AdminUser.findOne({ employee: doc._id }).select("_id").lean();
+        if (linked) await revokeSessions(linked._id);
+      }
       await audit(req, active ? "employee.enabled" : "employee.disabled", { targetType: "employee", targetId: doc._id });
     }
     res.json({ ok: true, active: doc.active });

@@ -1,25 +1,64 @@
 import mongoose from "mongoose";
 
-// One admin role: Super Admin, signed in with the ADMIN_EMAIL / ADMIN_PASS environment
-// variables (lib/envAdmin.js). This collection holds only the password-free profile for that
-// email (sessions, lockout, two-factor sign-in, audit). Accounts from earlier versions (other
-// emails, "hr_admin"/"viewer" roles) are kept — nothing is deleted — but can't sign in.
-export const ROLES = ["super_admin"];
+// Admin Panel accounts, authenticated against MongoDB (routes/auth.js).
+//
+// Roles (lib/permissions.js):
+//   super_admin  complete control, including admin account management. Created once,
+//                directly in MongoDB, with `npm run seed:super-admin` (scripts/seed-super-admin.js);
+//                never from the environment, and never with the website tool's ADMIN_PASS.
+//   admin        the whole business Admin Panel, no account management.
+//   manager      appointments and enquiries only.
+//
+// Only accounts with authVersion 2 can sign in. Records from earlier versions (the previous
+// version's password-free Super Admin profile, "hr_admin"/"viewer" roles, old seeded accounts)
+// are kept as they are and refused until the seed script (same email) or a Super Admin
+// re-provisions them.
+export const ROLES = ["super_admin", "admin", "manager"];
+export const ASSIGNABLE_ROLES = ["admin", "manager"];
 export const LEGACY_ROLES = ["hr_admin", "viewer"];
+// active: can sign in · pending: invited, first password change not done yet · disabled: refused
+export const ACCOUNT_STATUSES = ["active", "pending", "disabled"];
+export const AUTH_VERSION = 2;
 
 const AdminUserSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 120 },
     email: { type: String, required: true, trim: true, lowercase: true, maxlength: 254, unique: true },
-    // Always the ENV_MANAGED_PASSWORD marker for the environment admin — never a password or
-    // a hash of one. (Older records may still hold an unused bcrypt hash.)
+    // bcrypt hash only (lib/passwords.js), never a password. "!" + reason when there is no usable
+    // password (e.g. an invitation that could not be sent): such a value never verifies.
     passwordHash: { type: String, required: true, select: false },
-    role: { type: String, enum: [...ROLES, ...LEGACY_ROLES], default: "super_admin", required: true },
-    // Legacy per-user grant from the multi-role design. No longer used: every
-    // Super Admin can reveal contact details (always audited).
-    contactAccess: { type: Boolean, default: false },
+    role: { type: String, enum: [...ROLES, ...LEGACY_ROLES], default: "manager", required: true },
+    status: { type: String, enum: ACCOUNT_STATUSES, default: "pending" },
+    authVersion: { type: Number, default: null },
+    // Set only on the Super Admin: unique, so the seed script can never create a second one,
+    // even when run twice at the same moment.
+    bootstrapKey: { type: String, default: undefined },
+    // The employee (verified company Google account) this account belongs to.
+    employee: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyEmployeeAccount", default: undefined },
+    // Legacy mirror of status, kept in step so an older deployment (rollback) reads it correctly.
     active: { type: Boolean, default: true },
+    // Legacy per-user grant from an earlier design. Unused.
+    contactAccess: { type: Boolean, default: false },
+    // Temporary password (new account or reset): must be replaced at the next sign-in and
+    // stops working at tempPasswordExpiresAt if unused.
     mustChangePassword: { type: Boolean, default: false },
+    tempPasswordExpiresAt: { type: Date, default: null },
+    // Super Admin only: where the current temporary password came from ("seed-script" or the
+    // break-glass "cli"). Never the password itself.
+    tempPasswordSource: { type: String, default: "" },
+    invitation: {
+      status: { type: String, enum: ["none", "sending", "sent", "failed"], default: "none" },
+      kind: { type: String, enum: ["invite", "reset", ""], default: "" },
+      attempts: { type: Number, default: 0 },
+      lastAttemptAt: { type: Date, default: null },
+      sentAt: { type: Date, default: null },
+      lastError: { type: String, default: "", maxlength: 300 },
+    },
+    activatedAt: { type: Date, default: null },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyAdminUser", default: null },
+    roleChangedAt: { type: Date, default: null },
+    roleChangedBy: { type: mongoose.Schema.Types.ObjectId, ref: "SurveyAdminUser", default: null },
+    disabledAt: { type: Date, default: null },
     failedLoginCount: { type: Number, default: 0, select: false },
     lockedUntil: { type: Date, default: null, select: false },
     lastLoginAt: { type: Date, default: null },
@@ -36,16 +75,24 @@ const AdminUserSchema = new mongoose.Schema(
   { timestamps: true, collection: "survey_admin_users" }
 );
 
+AdminUserSchema.index({ bootstrapKey: 1 }, { unique: true, sparse: true });
+AdminUserSchema.index({ employee: 1 }, { unique: true, sparse: true });
+AdminUserSchema.index({ authVersion: 1, role: 1, status: 1 });
+
+// Never includes the password hash, lockout counters or two-factor secrets.
 AdminUserSchema.methods.toSafeJSON = function toSafeJSON() {
   return {
     id: String(this._id),
     name: this.name,
     email: this.email,
     role: this.role,
-    active: this.active,
+    status: this.status,
+    active: this.status !== "disabled",
     mustChangePassword: this.mustChangePassword,
+    tempPasswordExpiresAt: this.mustChangePassword ? this.tempPasswordExpiresAt : null,
     twoFactorEnabled: !!this.totpEnabled,
     lastLoginAt: this.lastLoginAt,
+    passwordChangedAt: this.passwordChangedAt,
     createdAt: this.createdAt,
   };
 };

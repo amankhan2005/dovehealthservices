@@ -10,7 +10,7 @@ const AdminSessionSchema = new mongoose.Schema(
     lastSeenAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null },
-    // Fingerprint of the ADMIN_EMAIL / ADMIN_PASS the session was issued under (lib/envAdmin.js).
+    // Fingerprint of the account's password hash when the session began (adminAccounts.sessionTag).
     credentialTag: { type: String, default: null },
     // One-time step-up token for the next sensitive action (hash only) and its expiry.
     reauthTokenHash: { type: String, default: null },

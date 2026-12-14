@@ -53,6 +53,26 @@ export const config = {
   proxySecret: env.SURVEY_PROXY_SECRET || "",
   maxLoginAttempts: int(env.SURVEY_MAX_LOGIN_ATTEMPTS, 5),
   lockoutMinutes: int(env.SURVEY_LOCKOUT_MINUTES, 15),
+  // Admin Panel sign-in throttle (services/loginThrottle.js). Failed sign-ins are counted per
+  // IP + account pair, per account (from any IP) and per IP (any account), each in a sliding
+  // 15-minute window. Reaching a limit blocks that key for a while; every further lock of the
+  // same key lasts twice as long, up to the cap. One employee's typos never block colleagues
+  // on the same office IP; one attacker can't lock a real user out from another network.
+  loginThrottle: {
+    windowMinutes: 15,
+    // One IP guessing one account: blocked after maxLoginAttempts failures, 1 min → 15 min cap.
+    pairLimit: int(env.SURVEY_MAX_LOGIN_ATTEMPTS, 5),
+    pairLockMinutes: 1,
+    pairLockMaxMinutes: int(env.SURVEY_LOCKOUT_MINUTES, 15),
+    // One account guessed from many IPs: 5 min → 60 min cap. Cleared by a password reset.
+    accountLimit: int(env.SURVEY_LOGIN_ACCOUNT_LIMIT, 20),
+    accountLockMinutes: 5,
+    accountLockMaxMinutes: 60,
+    // One IP trying many accounts (password spraying): 15 min → 60 min cap.
+    ipLimit: int(env.SURVEY_LOGIN_IP_LIMIT, 50),
+    ipLockMinutes: 15,
+    ipLockMaxMinutes: 60,
+  },
   minPasswordLength: 12,
 
   // Field-level encryption for contact details (32-byte keys, base64)
@@ -79,6 +99,21 @@ export const config = {
     emailFrom: env.EMAIL_FROM || "onboarding@resend.dev",
     // Dates and times in the dashboard, emails and "not in the past" checks.
     timeZone: env.SURVEY_TIMEZONE || "America/New_York",
+  },
+
+  // Admin Panel accounts (Super Admin, Admin, Manager) stored in MongoDB.
+  adminAccounts: {
+    // bcrypt cost factor for admin passwords (tests use the minimum for speed).
+    bcryptRounds: env.NODE_ENV === "test" ? 4 : Math.min(15, Math.max(12, int(env.ADMIN_BCRYPT_ROUNDS, 12))),
+    // A temporary password (new account or reset) stops working after this many hours.
+    tempPasswordHours: 24,
+    // Invitations with the temporary password use the website's email settings (Resend,
+    // EMAIL_FROM), like appointment confirmations. "log" sends nothing, so invitations fail
+    // safely there (the account is not activated) until delivery is configured.
+    emailTransport: (env.ADMIN_INVITE_EMAIL_TRANSPORT || env.APPOINTMENT_EMAIL_TRANSPORT || (isProduction && env.RESEND_API_KEY ? "resend" : "log")).toLowerCase(),
+    emailFrom: env.EMAIL_FROM || "onboarding@resend.dev",
+    // Sign-in page linked from invitations. Default: the main website's /admin/login.
+    loginUrl: (env.ADMIN_PANEL_LOGIN_URL || "").replace(/\/+$/, ""),
   },
 
   // Scheduler
@@ -211,6 +246,15 @@ export function validateConfig() {
   if (config.emailTransport === "resend" && !config.resendApiKey) {
     problems.push("RESEND_API_KEY is required when SURVEY_EMAIL_TRANSPORT=resend.");
   }
+  if (!["log", "memory", "resend"].includes(config.adminAccounts.emailTransport)) {
+    problems.push("ADMIN_INVITE_EMAIL_TRANSPORT must be one of: log, memory, resend.");
+  }
+  if (config.adminAccounts.emailTransport === "resend" && !config.resendApiKey) {
+    problems.push("RESEND_API_KEY is required when ADMIN_INVITE_EMAIL_TRANSPORT=resend.");
+  }
+  if (config.adminAccounts.loginUrl && config.isProduction && !config.adminAccounts.loginUrl.startsWith("https://")) {
+    problems.push("ADMIN_PANEL_LOGIN_URL must be an https:// URL in production.");
+  }
   if (config.isProduction && !config.publicUrl.startsWith("https://")) {
     problems.push("SURVEY_PUBLIC_URL must be an https:// URL in production.");
   }
@@ -218,4 +262,24 @@ export function validateConfig() {
     problems.push("SURVEY_PUBLIC_URL must be the main website's domain followed by /survey (e.g. https://dovehealthservices.com/survey).");
   }
   return problems;
+}
+
+// Can the Admin Panel email people? (Invitations with temporary passwords, Super Admin password
+// resets and "Forgot password" links all go through config.adminAccounts.) Not a startup error:
+// the rest of the portal works without it, and failures are safe (no account is activated
+// without its email, an existing password is kept). Logged at start-up and shown to the Super
+// Admin in Admin & Managers. Names settings only, never their values.
+export function adminEmailReadiness() {
+  const { emailTransport: transport, emailFrom } = config.adminAccounts;
+  const problems = [];
+  if (transport === "log") {
+    problems.push("Email delivery is off on this server (log mode): invitations, temporary passwords and password-reset emails are not sent. In production, setting RESEND_API_KEY turns on delivery through Resend (or set ADMIN_INVITE_EMAIL_TRANSPORT=resend).");
+  }
+  if (transport === "resend") {
+    if (!config.resendApiKey) problems.push("RESEND_API_KEY is not set, so Resend can't send anything.");
+    if (!process.env.EMAIL_FROM || /@resend\.dev\s*>?\s*$/i.test(emailFrom)) {
+      problems.push("EMAIL_FROM is not set to an address on your verified Resend domain. Resend's test sender (onboarding@resend.dev) only delivers to the Resend account owner, so staff wouldn't receive their emails.");
+    }
+  }
+  return { transport, ready: problems.length === 0, problems };
 }

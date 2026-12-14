@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { useAuth } from "./AuthContext";
 import Logo from "../components/Logo";
@@ -63,7 +63,7 @@ export default function Login() {
         <Logo reversed className="relative h-11 w-auto self-start" />
         <div className="relative">
           <span className="mb-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-indigo-200">
-            <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" /> Super Admin
+            <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" /> Admin Panel
           </span>
           <p className="max-w-[20ch] text-[2.6rem] font-semibold leading-[1.08] tracking-[-0.035em] text-white">
             Listen to your people. <span className="bg-linear-to-r from-indigo-300 via-fuchsia-300 to-amber-200 bg-clip-text text-transparent">Improve continuously.</span>
@@ -82,7 +82,7 @@ export default function Login() {
           <Logo className="mb-10 h-10 w-auto lg:hidden" />
           <span className="eyebrow">Dove Health admin</span>
           <h1 className="text-[1.8rem] font-semibold tracking-[-0.02em] text-ink">Sign in</h1>
-          <p className="mt-2 text-[14.5px] text-muted">Sign in with the Super Admin email and password.</p>
+          <p className="mt-2 text-[14.5px] text-muted">Sign in with your Dove Health admin email and password.</p>
 
           {auth.notice && (
             <Notice tone="info" className="mt-6">
@@ -116,9 +116,12 @@ export default function Login() {
               <input id="email" type="email" autoComplete="username" className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             </div>
             <div>
-              <label htmlFor="password" className="field-label">
-                Password
-              </label>
+              <div className="flex items-baseline justify-between gap-3">
+                <label htmlFor="password" className="field-label">
+                  Password
+                </label>
+                <Link to="/admin/forgot-password" className="text-[13px] font-semibold text-brand">Forgot password?</Link>
+              </div>
               <div className="relative">
                 <input
                   id="password"
@@ -147,7 +150,7 @@ export default function Login() {
             </Button>
           </form>
           )}
-          <p className="mt-8 text-[13px] leading-relaxed text-muted">The Super Admin password is set in the server configuration. Lost your authenticator app? Use one of your recovery codes.</p>
+          <p className="mt-8 text-[13px] leading-relaxed text-muted">New Admin or Manager? Use your company email and the temporary password from your invitation email; you'll choose your own password next. Temporary password expired? Ask a Super Admin to send a new one. Lost your authenticator app? Use one of your recovery codes.</p>
         </div>
       </main>
     </div>

@@ -16,3 +16,5 @@ export { default as EmployeeSession } from "./EmployeeSession.js";
 export { default as EmployeeForm, FORM_RECURRENCE, FORM_KINDS, QUESTION_SETS } from "./EmployeeForm.js";
 export { default as EmployeeFormState } from "./EmployeeFormState.js";
 export { default as EmployeeSubmission } from "./EmployeeSubmission.js";
+export { default as AdminPasswordReset } from "./AdminPasswordReset.js";
+export { default as AdminLoginThrottle } from "./AdminLoginThrottle.js";

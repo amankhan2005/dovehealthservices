@@ -5,10 +5,10 @@ import { useAuth } from "./AuthContext";
 import Logo from "../components/Logo";
 import { Spinner } from "../components/ui";
 import { api } from "../lib/api";
-import { NAV, sectionFor } from "./sections";
-import { SecurityDialog, TwoFactorPanel } from "./Security";
+import { NAV, ROLE_LABEL, sectionFor } from "./sections";
+import { ChangePasswordPanel, SecurityDialog, TwoFactorPanel } from "./Security";
 
-const ROLE_LABEL = { super_admin: "Super admin" };
+const CONSOLE_LABEL = { super_admin: "Super Admin console", admin: "Admin console", manager: "Manager workspace" };
 
 function Avatar({ name, className = "size-9 text-[13.5px]" }) {
   return (
@@ -28,11 +28,12 @@ function Sidebar({ onNavigate, onSecurity }) {
         <Logo reversed className="h-8 w-auto" />
       </div>
       <p className="relative mx-5 mb-1 inline-flex w-fit items-center gap-1.5 rounded-full bg-white/8 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-indigo-200">
-        <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" /> Admin console
+        <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" /> {CONSOLE_LABEL[user?.role] || "Admin console"}
       </p>
       <nav className="relative flex-1 overflow-y-auto px-3 pb-6" aria-label="Dashboard">
         {NAV.map((g) => {
-          const items = g.items.filter((i) => can(i.perm));
+          // Nothing to navigate to until a temporary password has been replaced.
+          const items = user?.mustChangePassword ? [] : g.items.filter((i) => can(i.perm));
           if (!items.length) return null;
           return (
             <div key={g.group} className="mt-5">
@@ -79,7 +80,7 @@ function Sidebar({ onNavigate, onSecurity }) {
           <Avatar name={user?.name} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13.5px] font-semibold text-white">{user?.name}</span>
-            <span className="block truncate text-[12px] text-slate-400">{ROLE_LABEL[user?.role]} · Security</span>
+            <span className="block truncate text-[12px] text-slate-400">{ROLE_LABEL[user?.role]} · Account & password</span>
           </span>
           <ShieldCheck className={`size-4.5 ${user?.twoFactorEnabled ? "text-emerald-400" : "text-slate-500"}`} aria-label={user?.twoFactorEnabled ? "Two-factor sign-in on" : "Two-factor sign-in off"} />
         </button>
@@ -124,7 +125,7 @@ function TopBar({ onMenu, onSecurity, system }) {
               <Mail className="size-3.5" aria-hidden="true" /> Email {system.emailTransport === "resend" ? "on" : "off"}
             </span>
           )}
-          <button type="button" onClick={onSecurity} className="rounded-full transition-transform hover:scale-105" aria-label="Security settings">
+          <button type="button" onClick={onSecurity} className="rounded-full transition-transform hover:scale-105" aria-label="Account and security">
             <Avatar name={user?.name} className="size-9 text-[13.5px] ring-indigo-100" />
           </button>
         </div>
@@ -133,11 +134,25 @@ function TopBar({ onMenu, onSecurity, system }) {
   );
 }
 
+// First sign-in with a temporary password (new account or reset): nothing else is available
+// until the person sets their own password (the API refuses every other request as well).
+function PasswordChangeGate() {
+  const { user, logout, signingOut, signOutError } = useAuth();
+  return (
+    <div className="admin-enter mx-auto max-w-xl">
+      <PageHeader eyebrow="Welcome" title={`Set your password, ${(user?.name || "").split(" ")[0] || "there"}`} description={`You're signed in as ${user?.email} (${ROLE_LABEL[user?.role] || "admin"}). Choose a password only you know to continue to the Admin Panel.`} />
+      <ChangePasswordPanel firstLogin />
+      <button type="button" onClick={() => logout()} disabled={signingOut} className="mt-4 text-[13.5px] font-semibold text-brand disabled:opacity-60">{signingOut ? "Signing out…" : "Sign out"}</button>
+      {signOutError && <p role="alert" className="mt-2 text-[13px] text-crisis">{signOutError}</p>}
+    </div>
+  );
+}
+
 function TwoFactorGate() {
   const { logout, signingOut, signOutError } = useAuth();
   return (
     <div className="admin-enter mx-auto max-w-2xl">
-      <PageHeader eyebrow="Security" title="Set up two-factor sign-in" description="Two-factor sign-in is required for the Super Admin on this server. Set it up to continue to the dashboard." />
+      <PageHeader eyebrow="Security" title="Set up two-factor sign-in" description="Two-factor sign-in is required for every admin account on this server. Set it up to continue to the dashboard." />
       <TwoFactorPanel />
       <button type="button" onClick={() => logout()} disabled={signingOut} className="mt-4 text-[13.5px] font-semibold text-brand disabled:opacity-60">{signingOut ? "Signing out…" : "Sign out"}</button>
       {signOutError && <p role="alert" className="mt-2 text-[13px] text-crisis">{signOutError}</p>}
@@ -152,10 +167,12 @@ export default function AdminLayout() {
   const [security, setSecurity] = useState(false);
   const [system, setSystem] = useState(null);
 
+  const passwordPending = !!auth.user?.mustChangePassword;
   const setupPending = auth.policy?.twoFactorSetupRequired;
+  const canSystem = auth.can("system:read");
   useEffect(() => {
-    if (auth.status === "authed" && !setupPending) api.get("/admin/system").then(setSystem).catch(() => {});
-  }, [auth.status, setupPending]);
+    if (auth.status === "authed" && !setupPending && !passwordPending && canSystem) api.get("/admin/system").then(setSystem).catch(() => {});
+  }, [auth.status, setupPending, passwordPending, canSystem]);
 
   useEffect(() => {
     document.title = `${sectionFor(location.pathname).label} · Dove Health admin`;
@@ -213,7 +230,7 @@ export default function AdminLayout() {
       ) : null}
 
       <main key={location.pathname} className="admin-enter mx-auto max-w-[1320px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-        {setupPending ? <TwoFactorGate /> : <Outlet context={{ system }} />}
+        {passwordPending ? <PasswordChangeGate /> : setupPending ? <TwoFactorGate /> : <Outlet context={{ system }} />}
       </main>
 
       <SecurityDialog open={security} onClose={() => setSecurity(false)} />

@@ -8,6 +8,7 @@ import jwt from "jsonwebtoken";
 import {
   AdminSession,
   AdminUser,
+  AdminLoginThrottle,
   AuditLog,
   Campaign,
   CampaignRun,
@@ -23,7 +24,7 @@ let t; // test server
 const PASSWORD = "Correct-horse-42-battery";
 const tokens = {};
 
-// One Super Admin, signed in with ADMIN_EMAIL / ADMIN_PASS (no database account to create).
+// One Super Admin (bootstrapped at start-up; its own password, not the website tool's ADMIN_PASS).
 // Each call is a separate session. These suites test features, not re-authentication
 // (session-security.test.js does): sensitive actions confirm the password automatically.
 async function makeAdmin() {
@@ -70,7 +71,7 @@ before(async () => {
   // submissions without an invitation. The shipped default is invitation-only.
   await Survey.updateOne({ type: "employee" }, { $set: { allowPublicResponses: true } });
   tokens.super = await makeAdmin();
-  // Super Admin is the only role; extra accounts check that any Super Admin has full access.
+  // Extra sessions of the Super Admin account.
   tokens.admin2 = await makeAdmin();
   tokens.admin3 = await makeAdmin();
 });
@@ -193,23 +194,26 @@ describe("admin authentication and authorisation", () => {
     assert.equal((await t.api("GET", "/api/survey/admin/overview", { token: `${h}.${p}.forged` })).status, 401);
   });
 
-  test("wrong passwords are rejected and repeated failures lock the account", async () => {
+  test("wrong passwords are rejected and repeated failures block that guesser, not the admin's sessions", async () => {
+    const attacker = { "X-Forwarded-For": "198.51.100.66" };
     for (let i = 0; i < 5; i += 1) {
-      const res = await t.api("POST", "/api/survey/auth/login", { body: { email: ADMIN.email, password: "wrong-password-1" } });
+      const res = await t.api("POST", "/api/survey/auth/login", { headers: attacker, body: { email: ADMIN.email, password: "wrong-password-1" } });
       assert.equal(res.status, 401);
     }
-    const locked = await t.api("POST", "/api/survey/auth/login", { body: { email: ADMIN.email, password: ADMIN.password } });
-    assert.equal(locked.status, 423);
-    assert.ok(await AuditLog.exists({ action: "auth.login_blocked" }));
-    // Locking ends the admin's sessions; unlock and sign in again for the remaining tests.
-    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: tokens.super })).status, 401);
-    await AdminUser.updateOne({ email: ADMIN.email }, { $set: { lockedUntil: null, failedLoginCount: 0 } });
-    tokens.super = await makeAdmin();
-    tokens.admin2 = await makeAdmin();
-    tokens.admin3 = await makeAdmin();
+    // Blocked from that network, even with the right password; generic answer.
+    const blocked = await t.api("POST", "/api/survey/auth/login", { headers: attacker, body: { email: ADMIN.email, password: ADMIN.password } });
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.data.code, "SIGN_IN_THROTTLED");
+    assert.ok(Number(blocked.headers.get("retry-after")) > 0);
+    assert.ok(await AuditLog.exists({ action: "auth.login_throttled" }));
+    // Failed guesses by someone else don't sign the admin out, or lock them out elsewhere.
+    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: tokens.super })).status, 200);
+    const elsewhere = await t.api("POST", "/api/survey/auth/login", { headers: { "X-Forwarded-For": "203.0.113.20" }, body: { email: ADMIN.email, password: ADMIN.password } });
+    assert.equal(elsewhere.status, 200);
+    await AdminLoginThrottle.deleteMany({});
   });
 
-  test("one role: the Super Admin has every permission, including contact access", async () => {
+  test("the Super Admin has every permission, including contact access", async () => {
     const me = await t.api("GET", "/api/survey/auth/me", { token: tokens.admin3 });
     assert.equal(me.data.user.role, "super_admin");
     assert.equal(me.data.user.email, ADMIN.email);
@@ -219,7 +223,8 @@ describe("admin authentication and authorisation", () => {
     for (const path of ["/audit", "/recipients?audience=client", "/overview"]) {
       assert.equal((await t.api("GET", `/api/survey/admin${path}`, { token: tokens.admin3 })).status, 200, path);
     }
-    assert.equal((await t.api("GET", "/api/survey/admin/users", { token: tokens.admin3 })).status, 404, "no account management any more");
+    assert.equal((await t.api("GET", "/api/survey/admin/users", { token: tokens.admin3 })).status, 404, "accounts live at /admin/accounts");
+    assert.equal((await t.api("GET", "/api/survey/admin/accounts", { token: tokens.admin3 })).status, 200);
   });
 
   test("database accounts from earlier versions can't sign in or use an old session", async () => {

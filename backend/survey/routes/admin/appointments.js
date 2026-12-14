@@ -2,7 +2,10 @@
 //
 // Source: the `appointments` collection, written by the public forms (POST /api/appointment
 // from the Book an Appointment page, POST /api/enquiry from the home page card).
-// Super Admin only (session, CSRF, origin and proxy checks of the admin router). Lists
+// Session, CSRF, origin and proxy checks of the admin router, then per-route permissions
+// (lib/permissions.js): Super Admins and Admins have all of them; Managers only
+// appointments:read and appointments:manage (view active enquiries with customer details,
+// change status) — never Spam, Trash, deletion or email retries, whichever URL they call. Lists
 // show masked contact details; opening an enquiry shows them in full and is audit-logged,
 // as are status changes, deletions, restores, permanent deletions and email retries.
 //
@@ -19,9 +22,10 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import Appointment, { APPOINTMENT_STATUSES } from "../../../models/appointment.models.js";
 import { config } from "../../config.js";
-import { ah, conflict, escapeRegex, notFound, parse } from "../../lib/http.js";
+import { ah, conflict, escapeRegex, forbidden, notFound, parse } from "../../lib/http.js";
 import { maskEmail, maskPhone } from "../../lib/mask.js";
 import { startOfDayPlus } from "../../lib/zonedTime.js";
+import { can } from "../../lib/permissions.js";
 import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import {
   activeFilter,
@@ -99,6 +103,14 @@ function summary(a) {
   };
 }
 
+// Enquiries in Spam or Trash exist only for accounts allowed to manage Spam / Trash: for
+// everyone else they are "not found", so a Manager can't open or change them by id.
+function hiddenFrom(req, a) {
+  if (a.deletedAt && !can(req.admin, "appointments:trash")) return true;
+  if (a.spam?.status === "spam" && !can(req.admin, "appointments:spam")) return true;
+  return false;
+}
+
 const validId = (id) => {
   if (!mongoose.isValidObjectId(id)) throw notFound("Enquiry not found.");
   return id;
@@ -109,6 +121,8 @@ router.get(
   requirePermission("appointments:read"),
   ah(async (req, res) => {
     const p = parse(listSchema, req.query);
+    if (p.view === "spam" && !can(req.admin, "appointments:spam")) throw forbidden();
+    if (p.view === "trash" && !can(req.admin, "appointments:trash")) throw forbidden();
     const now = new Date();
     const and = [p.view === "trash" ? trashFilter(now) : p.view === "spam" ? spamFilter() : activeFilter()];
     if (p.flag === "review" && p.view === "active") and.push({ "spam.status": "review" });
@@ -147,7 +161,14 @@ router.get(
       pages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
       // Spam is shown with a short message preview, so obvious junk can be recognised at a glance.
       items: docs.map((d) => (p.view === "spam" ? { ...summary(d), messagePreview: String(d.message || "").slice(0, 120) } : summary(d))),
-      counts: { ...byStatus, all: Object.values(byStatus).reduce((a, b) => a + b, 0), trash: trashCount, spam: spamCount, review: reviewCount },
+      // Spam / Trash counts only for accounts that can open those views.
+      counts: {
+        ...byStatus,
+        all: Object.values(byStatus).reduce((a, b) => a + b, 0),
+        ...(can(req.admin, "appointments:trash") ? { trash: trashCount } : {}),
+        ...(can(req.admin, "appointments:spam") ? { spam: spamCount } : {}),
+        review: reviewCount,
+      },
       services: services.filter((s) => s && s !== "Select Service").sort(),
       statuses: APPOINTMENT_STATUSES,
       times: TIMES,
@@ -163,7 +184,7 @@ router.get(
   requirePermission("appointments:read"),
   ah(async (req, res) => {
     const a = await Appointment.findById(validId(req.params.id)).lean();
-    if (!a || (a.deletedAt && a.purgeAt && a.purgeAt <= new Date())) throw notFound("Enquiry not found.");
+    if (!a || (a.deletedAt && a.purgeAt && a.purgeAt <= new Date()) || hiddenFrom(req, a)) throw notFound("Enquiry not found.");
     await audit(req, "appointment.viewed", { targetType: "appointment", targetId: a._id });
     res.set("Cache-Control", "no-store");
     res.json({
@@ -186,8 +207,8 @@ router.patch(
   requirePermission("appointments:manage"),
   ah(async (req, res) => {
     const { status } = parse(z.object({ status: z.enum(APPOINTMENT_STATUSES) }), req.body || {});
-    const before = await Appointment.findById(validId(req.params.id)).select("status deletedAt").lean();
-    if (!before) throw notFound("Enquiry not found.");
+    const before = await Appointment.findById(validId(req.params.id)).select("status deletedAt spam").lean();
+    if (!before || hiddenFrom(req, before)) throw notFound("Enquiry not found.");
     if (before.deletedAt) throw conflict("This enquiry is in Trash. Restore it before changing its status.");
     const from = statusOf(before);
     const updated = await Appointment.findOneAndUpdate(
@@ -206,7 +227,7 @@ router.patch(
 // Delete → Trash (kept for 7 days, then removed permanently).
 router.delete(
   "/appointments/:id",
-  requirePermission("appointments:manage"),
+  requirePermission("appointments:trash"),
   ah(async (req, res) => {
     const moved = await moveToTrash(validId(req.params.id), req.admin._id);
     if (!moved) {
@@ -221,7 +242,7 @@ router.delete(
 
 router.post(
   "/appointments/:id/restore",
-  requirePermission("appointments:manage"),
+  requirePermission("appointments:trash"),
   ah(async (req, res) => {
     const restored = await restoreFromTrash(validId(req.params.id));
     if (!restored) {
@@ -234,11 +255,11 @@ router.post(
   })
 );
 
-// Permanent deletion: only from Trash, and only after the Super Admin re-enters their
+// Permanent deletion: only from Trash, and only after the admin re-enters their
 // password (step-up), as for other irreversible actions.
 router.delete(
   "/appointments/:id/permanent",
-  requirePermission("appointments:manage"),
+  requirePermission("appointments:trash"),
   requireRecentAuth,
   ah(async (req, res) => {
     const id = validId(req.params.id);
@@ -255,7 +276,7 @@ router.delete(
 // email that was already sent.
 router.post(
   "/appointments/:id/confirmation-email",
-  requirePermission("appointments:manage"),
+  requirePermission("appointments:email"),
   ah(async (req, res) => {
     const a = await Appointment.findById(validId(req.params.id)).select("deletedAt confirmationEmail spam").lean();
     if (!a) throw notFound("Enquiry not found.");
@@ -279,7 +300,7 @@ const spamNote = z.object({ note: z.string().trim().max(200).optional().default(
 // Active → Spam. The enquiry and all its details are kept; an unsent confirmation email is held.
 router.post(
   "/appointments/:id/spam",
-  requirePermission("appointments:manage"),
+  requirePermission("appointments:spam"),
   ah(async (req, res) => {
     const { note } = parse(spamNote, req.body || {});
     const id = validId(req.params.id);
@@ -299,7 +320,7 @@ router.post(
 // A held confirmation email is sent now (once); one already sent is never re-sent.
 router.post(
   "/appointments/:id/not-spam",
-  requirePermission("appointments:manage"),
+  requirePermission("appointments:spam"),
   ah(async (req, res) => {
     const id = validId(req.params.id);
     const before = await Appointment.findById(id).select("deletedAt spam").lean();

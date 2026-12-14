@@ -115,7 +115,7 @@ describe("Book an Appointment emails", () => {
     const date = inDays(20);
     const res = await t.api("POST", "/api/appointment", { body: { ...formProof("book"), name: "Seán O'Brien-Smith", email: EMAIL, phone: "410-555-0142", service: "PRP Program", date, time: "morning", message: MESSAGE } });
     assert.equal(res.status, 201, JSON.stringify(res.data));
-    const [admin] = outboxTo("admin@test.invalid");
+    const [admin] = outboxTo(process.env.ADMIN_EMAIL); // the website team inbox
     const [visitor] = outboxTo(EMAIL);
     assert.ok(admin && visitor, "both emails reach the (memory) mailer");
     for (const [html, label] of [[admin.html, "admin"], [visitor.html, "visitor"]]) {
@@ -140,7 +140,7 @@ describe("Get in Touch (enquiry) emails", () => {
     assert.equal(memoryOutbox.length, 0);
     const res = await t.api("POST", "/api/enquiry", { body: { ...formProof("enquiry"), name: "Ana D'Souza", email: "enq@example.invalid", phone: "410-555-0143", message: MESSAGE } });
     assert.equal(res.status, 201, JSON.stringify(res.data));
-    const [admin] = outboxTo("admin@test.invalid");
+    const [admin] = outboxTo(process.env.ADMIN_EMAIL); // the website team inbox
     const [visitor] = outboxTo("enq@example.invalid");
     assert.ok(admin.html.includes("<h2>New Enquiry Received</h2>"));
     assert.ok(admin.html.includes("<p><b>Name:</b> Ana D&#39;Souza</p>"), "label bold tags kept, value escaped");

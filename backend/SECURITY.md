@@ -131,6 +131,8 @@ the **Render dashboard → service → Environment**, not a local file.
 
 Required in production (website): `MONGO_URI`, `NODE_ENV=production`, `ADMIN_USER`, `ADMIN_PASS`,
 `JWT_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `ADMIN_EMAIL`, `RECEIVER_EMAIL`.
+Admin Panel: no variable. The first Super Admin is created once, directly in MongoDB, with
+`npm run seed:super-admin` in Render Shell (interactive; nothing stored in the environment).
 Optional (website): `PORT` (Render sets it), `BASE_URL`, `UPLOAD_DIR`, `DELETE_RESUME_AFTER_EMAIL`.
 
 Required in production (survey): `SURVEY_JWT_SECRET`, `SURVEY_DATA_ENCRYPTION_KEY`,
@@ -223,7 +225,9 @@ browsers block it. Instead:
   `Domain`, lifetime = `SURVEY_SESSION_HOURS`. Never in a response body or browser storage;
   bearer tokens are refused. Server-side session: idle `SURVEY_SESSION_IDLE_MINUTES` (default 30),
   absolute `SURVEY_SESSION_HOURS`; revoked on logout, password change, 2FA change, deactivation,
-  password reset and lockout.
+  password reset and lockout after wrong 2FA codes / re-authentication. Failed sign-ins at the
+  form are throttled per IP + account, per account and per IP with growing lock times, one
+  generic `429` answer and no session revocation (`survey/README.md` §4, *Passwords*).
 - **CSRF:** state-changing requests need the per-session `X-CSRF-Token` (held in the dashboard's
   memory) and an allowed `Origin`; `Sec-Fetch-Site: cross-site` is refused.
 - **Password per sensitive action:** revealing a contact, exporting full contacts, changing admin
@@ -232,12 +236,21 @@ browsers block it. Instead:
   session) held only in the memory of the dashboard code that asked — other scripts never see it.
 - **Two-factor sign-in** (authenticator app, RFC 6238), 10 one-time recovery codes, no code
   replay; `SURVEY_REQUIRE_2FA=true` makes it mandatory. Lost phone: a recovery code, or
-  `npm run survey:reset-admin-2fa` in Render Shell (audited).
-- **Credentials:** the single Super Admin signs in with `ADMIN_EMAIL` / `ADMIN_PASS` from the server
-  environment (constant-time comparison, never stored, logged or sent to the browser). Each
-  session records a fingerprint of those values, so changing either ends all sessions. Note that
-  `ADMIN_PASS` is also the website content tool's password and `ADMIN_EMAIL` the website's
-  notification inbox.
+  `npm run survey:reset-admin-2fa -- --email <email>` in Render Shell (audited).
+- **Credentials:** each Admin Panel user (Super Admin, Admin, Manager) has their own MongoDB
+  account with a bcrypt hash (cost 12); sign-in never checks environment variables. **The Admin
+  Panel and the website content tool have independent credentials:** `ADMIN_USER` / `ADMIN_PASS`
+  open only the website tool, never an Admin Panel API, and `ADMIN_PASS` is refused as a Super
+  Admin password. The first Super Admin is created once, directly in MongoDB, by the interactive
+  `npm run seed:super-admin` (no environment variable; the password is typed hidden, stored only
+  as a bcrypt hash, and is a *temporary* one that must be replaced at the first sign-in; the
+  script is idempotent and never touches an existing Super Admin). Each session
+  records a fingerprint of the account's current password hash, so any password change —
+  self-service, a Super Admin reset, or the CLI — ends all of its sessions. Roles, temporary
+  passwords, migration and rollback: `survey/README.md` §4. Lost Super Admin password:
+  `npm run survey:reset-admin-password -- --email <email>` in Render Shell (audited).
+- **Roles are enforced per endpoint**, not by the menu: Managers can reach only the appointment
+  list/detail and status changes; Spam and Trash records are `404` for them, everything else `403`.
 - **Deploy previews** (`<id>--dovehealthservices.netlify.app`) may call the API's public endpoints
   (CORS allows only this site's deploys), but are not an allowed origin for sign-in or dashboard
   changes, so the dashboard can't be signed in to from a preview (by design). Test public pages on a
@@ -264,12 +277,14 @@ main-website routes produced no violations.
   the main website (e.g. via a compromised dependency) could still *read* masked dashboard data
   and make non-sensitive changes (e.g. edit draft questions or campaigns) through the admin's
   cookie. It can't steal the session, reveal contacts, export contacts, send campaigns, delete
-  responses or create admins (those need the password each time). Full separation needs the
+  responses, or create, promote, disable or reset admin accounts (those need the password each
+  time). Full separation needs the
   dashboard on its own origin. Enforcing the main-website CSP (5c) is the main mitigation.
 
 - SRV redirect advisory until the connection string is switched or Mongoose 9 is adopted.
 - Website admin access is a single shared username/password in environment variables (no
   per-person accounts, no MFA, no audit trail). Rotate `ADMIN_PASS` if it may have been shared.
+  It is independent of the Admin Panel (separate credentials; it opens no Admin Panel API).
 - The employee area and the website admin endpoints each use one shared password (see §1, §1b).
 - Uploads are lost on redeploy until persistent storage is configured (§5).
 - `nodemailer` (unused by the survey) and `exceljs` sub-dependencies have open advisories; see

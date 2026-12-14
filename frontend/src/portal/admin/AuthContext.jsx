@@ -14,6 +14,7 @@ const policyFrom = (d) => ({
   reauthMinutes: d.reauthMinutes,
   sessionIdleMinutes: d.sessionIdleMinutes,
   sessionHours: d.sessionHours,
+  passwordChangeRequired: !!d.passwordChangeRequired,
 });
 
 // Asks for the password before each sensitive action (full contact details, contact
@@ -41,7 +42,7 @@ function ReauthDialog({ request, onDone }) {
 
   return (
     <Modal open={!!request} onClose={() => onDone(null)} size="sm" title="Confirm your password"
-      description="Showing or exporting full contact details, permanently deleting records and changing admin accounts need your password each time."
+      description="Showing or exporting full contact details, permanently deleting records and changing admin or manager accounts need your password each time."
       footer={<><Button variant="secondary" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" form="reauth-form" loading={busy}><LockKeyhole className="size-4" /> Confirm</Button></>}
     >
       <form id="reauth-form" onSubmit={submit} noValidate>
@@ -118,6 +119,21 @@ export function AuthProvider({ children }) {
     [apply]
   );
 
+  // Own password (also the mandatory first-login change). The server ends every session of
+  // the account and returns a new one (new cookie + CSRF token), applied here.
+  const changePassword = useCallback(
+    async (currentPassword, newPassword, confirmPassword) => {
+      try {
+        return apply(await api.post("/auth/change-password", { currentPassword, newPassword, confirmPassword }));
+      } catch (err) {
+        // Too many wrong current passwords: the account is locked and the session has ended.
+        if (err.status === 423) clear(err.message);
+        throw err;
+      }
+    },
+    [apply, clear]
+  );
+
   // Sign-out ends the session ON THE SERVER before the dashboard is closed. Previously any
   // failure was ignored and only this page's state was cleared, so when the request
   // failed (e.g. 502/504 while the API was waking up behind the proxy) the session and
@@ -160,6 +176,7 @@ export function AuthProvider({ children }) {
       ...state,
       login,
       verifyTwoFactor,
+      changePassword,
       logout,
       signingOut: signOut.busy,
       signOutError: signOut.error,
@@ -167,7 +184,7 @@ export function AuthProvider({ children }) {
       can: (p) => state.permissions.includes(p),
       setUser: (user) => setState((s) => ({ ...s, user, policy: { ...s.policy, twoFactorSetupRequired: s.policy.twoFactorRequired && !user.twoFactorEnabled } })),
     }),
-    [state, login, verifyTwoFactor, logout, signOut]
+    [state, login, verifyTwoFactor, changePassword, logout, signOut]
   );
   return (
     <AuthContext.Provider value={value}>

@@ -9,11 +9,11 @@ import { totpCode } from "../lib/totp.js";
 import { resetAdminTwoFactor } from "../scripts/reset-admin-2fa.js";
 
 let t;
-const PASSWORD = ADMIN.password; // ADMIN_PASS (the only Super Admin credentials)
+const PASSWORD = ADMIN.password; // the Super Admin's own password (not the website tool's ADMIN_PASS)
 const ORIGIN = "https://site.test"; // origin of SURVEY_PUBLIC_URL in the test config
 
 before(async () => {
-  t = await startTestServer(); // no admin account is created: ADMIN_EMAIL / ADMIN_PASS only
+  t = await startTestServer(); // seeds the Super Admin (as npm run seed:super-admin does) and completes its first sign-in
 });
 after(async () => t?.close());
 
@@ -143,20 +143,22 @@ describe("logout, expiry and revocation", () => {
     assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s2 })).status, 200);
   });
 
-  test("changing ADMIN_PASS or ADMIN_EMAIL in the environment ends every session", async () => {
-    const saved = { email: process.env.ADMIN_EMAIL, pass: process.env.ADMIN_PASS };
+  test("a password change (anywhere) ends every session; ADMIN_PASS is no longer checked", async () => {
+    const saved = process.env.ADMIN_PASS;
     try {
       const s1 = await t.signIn(ADMIN.email, PASSWORD);
+      // Changing the environment variable no longer affects the MongoDB account or its sessions.
       process.env.ADMIN_PASS = "a-brand-new-admin-pass-2027";
-      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s1 })).status, 401, "rotated password ends sessions");
-      assert.equal((await t.signIn(ADMIN.email, PASSWORD)).status, 401, "old password no longer works");
-      const s2 = await t.signIn(ADMIN.email, "a-brand-new-admin-pass-2027");
-      assert.equal(s2.status, 200);
-      process.env.ADMIN_EMAIL = "someone.else@test.invalid";
-      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s2 })).status, 401, "changed email ends sessions");
+      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s1 })).status, 200);
+      assert.equal((await t.signIn(ADMIN.email, "a-brand-new-admin-pass-2027")).status, 401, "the env value is not a credential");
+      // A password change made outside the session (here: directly in the database) ends it.
+      const { hashPassword } = await import("../lib/passwords.js");
+      const original = (await AdminUser.findOne({ email: ADMIN.email }).select("+passwordHash").lean()).passwordHash;
+      await AdminUser.updateOne({ email: ADMIN.email }, { $set: { passwordHash: await hashPassword("Another-Pass-2027!") } });
+      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s1 })).status, 401, "new password hash ends sessions");
+      await AdminUser.updateOne({ email: ADMIN.email }, { $set: { passwordHash: original } });
     } finally {
-      process.env.ADMIN_EMAIL = saved.email;
-      process.env.ADMIN_PASS = saved.pass;
+      process.env.ADMIN_PASS = saved;
     }
     assert.equal((await t.signIn(ADMIN.email, PASSWORD)).status, 200);
   });
@@ -238,10 +240,16 @@ describe("password re-authentication for sensitive actions", () => {
     const s2 = await t.signIn(ADMIN.email, PASSWORD);
     let last;
     for (let i = 0; i < config.maxLoginAttempts; i += 1) last = await reauth(s2, `wrong-${i}-password`);
-    assert.equal(last.status, 423);
-    assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s2 })).status, 401);
-    assert.equal((await t.signIn(ADMIN.email, PASSWORD)).status, 423);
-    await AdminUser.updateOne({ email: ADMIN.email }, { $set: { lockedUntil: null, failedLoginCount: 0 } });
+    try {
+      assert.equal(last.status, 423);
+      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: s2 })).status, 401);
+      // At the sign-in form the lock looks like any other sign-in block: generic, no account detail.
+      const blocked = await t.signIn(ADMIN.email, PASSWORD);
+      assert.equal(blocked.status, 429);
+      assert.equal(blocked.data.code, "SIGN_IN_THROTTLED");
+    } finally {
+      await AdminUser.updateOne({ email: ADMIN.email }, { $set: { lockedUntil: null, failedLoginCount: 0 } });
+    }
   });
 });
 
@@ -339,7 +347,7 @@ describe("two-factor sign-in (authenticator app)", () => {
     assert.deepEqual(u.recoveryCodeHashes, []);
     assert.ok(await AuditLog.exists({ action: "user.2fa_reset_by_cli" }));
     assert.equal((await t.signIn(ADMIN.email, PASSWORD)).status, 200, "password-only sign-in works again");
-    await assert.rejects(resetAdminTwoFactor("nobody@test.invalid"), /No admin profile/);
+    await assert.rejects(resetAdminTwoFactor("nobody@test.invalid"), /No admin account/);
   });
 });
 
