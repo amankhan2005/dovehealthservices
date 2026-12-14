@@ -115,5 +115,5 @@ export async function clearLoginFailures({ email, ip }) {
 // password): lift every block on the account, from any network.
 export async function clearLoginThrottle(email) {
   const { account } = throttleKeys(email, "");
-  await AdminLoginThrottle.deleteMany({ $or: [{ key: account }, { account }] });
+  return AdminLoginThrottle.deleteMany({ $or: [{ key: account }, { account }] });
 }

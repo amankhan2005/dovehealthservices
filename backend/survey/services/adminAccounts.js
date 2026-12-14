@@ -1,15 +1,17 @@
-// Admin Panel accounts: the one-time Super Admin seed, sign-in eligibility, session
-// fingerprints, and Super Admin provisioning of Admin / Manager accounts from employees.
+// Admin Panel accounts: the one-time Super Admin seed, removal of an old Super Admin record,
+// sign-in eligibility, session fingerprints, and Super Admin provisioning of Admin / Manager
+// accounts from employees.
 
 import crypto from "node:crypto";
 import { config } from "../config.js";
-import { AdminSession, AdminUser, AuditLog, EmployeeAccount } from "../models/index.js";
+import { AdminPasswordReset, AdminSession, AdminUser, AuditLog, EmployeeAccount } from "../models/index.js";
 import { ASSIGNABLE_ROLES, AUTH_VERSION, ROLES } from "../models/AdminUser.js";
 import { decrypt } from "../lib/crypto.js";
 import { parseEmail } from "../lib/employeeIdentity.js";
 import { EMAIL_RE, isWebsiteToolPassword, normaliseEmail } from "../lib/envAdmin.js";
 import { conflict, escapeHtml, HttpError, notFound } from "../lib/http.js";
 import { generateTemporaryPassword, hashPassword, isPasswordHash, passwordPolicyErrors, verifyPassword } from "../lib/passwords.js";
+import { maskEmail } from "../lib/mask.js";
 import { ROLE_LABELS } from "../lib/permissions.js";
 import { EmailError, sendEmail } from "./mailer.js";
 import { audit } from "./audit.js";
@@ -94,18 +96,23 @@ export function existingSuperAdmin() {
   return AdminUser.findOne({ authVersion: AUTH_VERSION, role: "super_admin" }).select("email status mustChangePassword tempPasswordExpiresAt").lean();
 }
 
-// The previous (ENV-based) version's Super Admin profile, if it is still there: no authVersion,
-// a placeholder instead of a password. Seeding the Super Admin with its email upgrades it in place.
-export function previousVersionProfile() {
-  return AdminUser.findOne({ authVersion: { $ne: AUTH_VERSION }, passwordHash: /^!env-managed/ }).select("email").lean();
+// Older Super Admin records (the previous, env-based version's profile: no authVersion, no
+// password). They can't sign in and are never reused: not by the seed script, not when an
+// employee is given an account. npm run survey:remove-old-super-admin deletes one.
+export function olderSuperAdminRecords() {
+  return AdminUser.find({ role: "super_admin", authVersion: { $ne: AUTH_VERSION } }).select("email").lean();
 }
 
 // Checks the seed input without changing anything. Returns a message, or null.
 export async function seedProblem({ email, name, password }) {
   const clean = seedIdentity({ email, name });
   if (!EMAIL_RE.test(clean.email) || clean.email.length > 254) return "Enter a valid email address.";
-  const taken = await AdminUser.findOne({ email: clean.email, authVersion: AUTH_VERSION }).select("role").lean();
-  if (taken) return `${clean.email} already has ${taken.role === "admin" ? "an Admin" : `a ${ROLE_LABELS[taken.role] || taken.role}`} account. Use a different email for the Super Admin.`;
+  const taken = await AdminUser.findOne({ email: clean.email }).select("role authVersion").lean();
+  if (taken && taken.authVersion === AUTH_VERSION) return `${clean.email} already has ${taken.role === "admin" ? "an Admin" : `a ${ROLE_LABELS[taken.role] || taken.role}`} account. Use a different email for the Super Admin.`;
+  // Records from earlier versions are never reused or upgraded: the new Super Admin is always a
+  // fresh account, with nothing carried over (no 2FA, history or id).
+  if (taken && taken.role === "super_admin") return `${clean.email} belongs to the previous version's Super Admin record, which is never reused. Use a different email, or delete that record first with npm run survey:remove-old-super-admin.`;
+  if (taken) return `${clean.email} belongs to an Admin Panel record from an earlier version, which is never reused. Use a different email for the Super Admin.`;
   if (password !== undefined) {
     const problem = newPasswordProblems(password, { role: "super_admin", ...clean });
     if (problem) return problem.newPassword;
@@ -117,13 +124,14 @@ function seedIdentity({ email, name }) {
   return { email: normaliseEmail(email), name: String(name || "").trim().replace(/\s+/g, " ").slice(0, 120) || "Super Admin" };
 }
 
-// Creates the Admin Panel's Super Admin. Idempotent: once a Super Admin exists, nothing is
-// changed — not its password, two-factor set-up or history — whatever email is given, and two
-// runs at the same moment still make only one (bootstrapKey is unique). The password must meet
-// the policy and must not be the website tool's ADMIN_PASS. Only its bcrypt hash is stored, as a
-// TEMPORARY password: valid for tempPasswordHours, and it must be changed at the first sign-in.
-// Permissions come from the role (lib/permissions.js). The previous version's profile for the
-// same email is upgraded in place (same id, two-factor set-up, audit history).
+// Creates the Admin Panel's Super Admin: always a NEW account (never an older record reused or
+// upgraded). Idempotent: once a Super Admin exists, nothing is changed — not its password,
+// two-factor set-up or history — whatever email is given, and two runs at the same moment still
+// make only one (bootstrapKey is unique). The email must not belong to any existing record. The
+// password must meet the policy and must not be the website tool's ADMIN_PASS. Only its bcrypt
+// hash is stored, as a TEMPORARY password: valid for tempPasswordHours, and it must be changed at
+// the first sign-in. Two-factor sign-in starts off. Permissions come from the role
+// (lib/permissions.js).
 export async function seedSuperAdmin({ email, name, password }) {
   const existing = await existingSuperAdmin();
   if (existing) return { action: "exists", email: existing.email, status: existing.status };
@@ -148,23 +156,80 @@ export async function seedSuperAdmin({ email, name, password }) {
     lockedUntil: null,
   };
   let user;
-  let action = "migrated";
   try {
-    user = await AdminUser.findOneAndUpdate({ email: clean.email, authVersion: { $ne: AUTH_VERSION } }, { $set: fields }, { new: true });
-    if (!user) {
-      action = "created";
-      user = await AdminUser.create({ name: clean.name, email: clean.email, ...fields });
-    }
+    user = await AdminUser.create({ name: clean.name, email: clean.email, ...fields });
   } catch (err) {
     if (err?.code !== 11000) throw err;
     const raced = await existingSuperAdmin();
     if (raced) return { action: "exists", email: raced.email, status: raced.status };
-    throw new SeedError(`${clean.email} already belongs to another Admin Panel account. Nothing was changed.`);
+    throw new SeedError(`${clean.email} already belongs to another Admin Panel record. Nothing was changed.`);
   }
-  await revokeSessions(user._id);
   await clearLoginThrottle(clean.email);
-  await AuditLog.create({ action: "auth.super_admin_seeded", actor: user._id, actorEmail: "cli", targetType: "admin_user", targetId: String(user._id), details: { mode: action } });
-  return { action, email: user.email, status: user.status, expiresAt, id: String(user._id) };
+  await AuditLog.create({ action: "auth.super_admin_seeded", actor: user._id, actorEmail: "cli", targetType: "admin_user", targetId: String(user._id), details: { mode: "created" } });
+  return { action: "created", email: user.email, status: user.status, expiresAt, id: String(user._id) };
+}
+
+// ---------------------------------------------------------------- removing an old Super Admin
+
+// For npm run survey:remove-old-super-admin. Never used by the API.
+export class RemovalError extends Error {}
+
+// Every Super Admin record, of any version, with what removing it would affect. Read-only.
+export async function superAdminRecords() {
+  const now = new Date();
+  const users = await AdminUser.find({ role: "super_admin" }).select("email status active authVersion totpEnabled createdAt lastLoginAt").sort({ createdAt: 1 }).lean();
+  return Promise.all(
+    users.map(async (u) => ({
+      id: String(u._id),
+      email: u.email,
+      kind: u.authVersion === AUTH_VERSION ? "current" : "previous",
+      status: u.authVersion === AUTH_VERSION ? u.status : "can't sign in",
+      twoFactor: !!u.totpEnabled,
+      createdAt: u.createdAt || null,
+      lastLoginAt: u.lastLoginAt || null,
+      openSessions: await AdminSession.countDocuments({ user: u._id, revokedAt: null, expiresAt: { $gt: now } }),
+      unusedResetLinks: await AdminPasswordReset.countDocuments({ user: u._id, usedAt: null }),
+    }))
+  );
+}
+
+// Permanently deletes ONE Super Admin record, chosen by its exact email (and, from the command,
+// the id that was listed, so a record that changed in between is never hit):
+//   - its sessions end (kept, marked revoked: anyone signed in as it is signed out at once);
+//   - its unused password-reset links are deleted (one-time credentials);
+//   - its sign-in throttle entries are deleted;
+//   - the account record is deleted — with its password hash, encrypted 2FA secret and recovery
+//     codes, so its authenticator-app entry stops working for good.
+// Nothing else changes: the audit history (which names the account by id and email) and every
+// record that refers to it (createdBy, updatedBy …) are kept as they are; one audit entry is added.
+// Other accounts, and every other collection, are untouched.
+export async function removeSuperAdmin({ email, expectedId } = {}) {
+  const clean = normaliseEmail(email);
+  const user = await AdminUser.findOne({ email: clean, role: "super_admin" }).select("email authVersion totpEnabled").lean();
+  if (!user || (expectedId && String(user._id) !== String(expectedId))) {
+    throw new RemovalError(`No Super Admin record with the email ${clean || "(empty)"}. Nothing was changed.`);
+  }
+  const sessions = await revokeSessions(user._id);
+  const resets = await AdminPasswordReset.deleteMany({ user: user._id, usedAt: null });
+  const throttle = await clearLoginThrottle(user.email);
+  const removed = await AdminUser.deleteOne({ _id: user._id, email: user.email, role: "super_admin" });
+  if (removed.deletedCount !== 1) throw new RemovalError("The record changed while it was being removed. Nothing more was changed; run the command again.");
+  const result = {
+    email: user.email,
+    kind: user.authVersion === AUTH_VERSION ? "current" : "previous",
+    twoFactorWasOn: !!user.totpEnabled,
+    sessionsEnded: sessions.modifiedCount,
+    resetLinksRemoved: resets.deletedCount,
+    throttleEntriesRemoved: throttle.deletedCount,
+  };
+  await AuditLog.create({
+    action: "admin_user.super_admin_removed",
+    actorEmail: "cli",
+    targetType: "admin_user",
+    targetId: String(user._id),
+    details: { email: maskEmail(user.email), kind: result.kind, twoFactorWasOn: result.twoFactorWasOn, sessionsEnded: result.sessionsEnded, resetLinksRemoved: result.resetLinksRemoved, throttleEntriesRemoved: result.throttleEntriesRemoved },
+  });
+  return result;
 }
 
 // Gives the Super Admin a new TEMPORARY password (the break-glass CLI): valid for
@@ -355,8 +420,8 @@ export async function employeeIdentity(employeeId) {
   return { employee, email: parsed.email, name: (profileName || employee.name || parsed.email).slice(0, 120) };
 }
 
-// Super Admin: create (or re-activate a pre-migration record for) an Admin / Manager account
-// for an employee and send the invitation. Never creates a second account for the same
+// Super Admin: create (or re-provision a pre-migration Admin-era record for — never the previous
+// version's Super Admin record) an Admin / Manager account for an employee and send the invitation. Never creates a second account for the same
 // employee or email.
 export async function provisionFromEmployee({ employeeId, role, req }) {
   if (!ASSIGNABLE_ROLES.includes(role)) throw new HttpError(400, "Choose Admin or Manager.");
@@ -367,6 +432,10 @@ export async function provisionFromEmployee({ employeeId, role, req }) {
   const byEmail = await AdminUser.findOne({ email }).lean();
   if (byEmail && byEmail.authVersion === AUTH_VERSION) {
     throw conflict(byEmail.role === "super_admin" ? "This email belongs to the Super Admin account." : "An admin account with this email already exists.");
+  }
+  // The previous version's Super Admin record is never reused, not even as an Admin / Manager.
+  if (byEmail && byEmail.role === "super_admin") {
+    throw conflict("This email belongs to the previous version's Super Admin record, which is never reused. It can be deleted from a shell with npm run survey:remove-old-super-admin.");
   }
 
   const fields = {

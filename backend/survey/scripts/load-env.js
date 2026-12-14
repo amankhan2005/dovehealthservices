@@ -1,8 +1,8 @@
-// Loads backend/.env for the admin scripts (seed-super-admin.js, reset-admin-password.js,
-// reset-admin-2fa.js): the same file the API's server.js loads with dotenv when it is started
-// from backend/. Import it FIRST in a script, before anything that reads process.env (ES module
-// imports run before the script's own code, and survey/config.js reads the environment when it
-// is imported).
+// Loads backend/.env for the admin scripts (seed-super-admin.js, remove-old-super-admin.js,
+// reset-admin-password.js, reset-admin-2fa.js): the same file the API's server.js loads with
+// dotenv when it is started from backend/. Import it FIRST in a script, before anything that
+// reads process.env (ES module imports run before the script's own code, and survey/config.js
+// reads the environment when it is imported).
 //
 // - The path is resolved from this file, so it doesn't matter which directory you run from.
 // - Variables already set in the environment win (Render's environment, MONGO_URI=… npm run …);

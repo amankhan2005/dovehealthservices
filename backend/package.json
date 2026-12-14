@@ -15,6 +15,7 @@
     "survey:reset-admin-2fa": "node survey/scripts/reset-admin-2fa.js",
     "survey:reset-admin-password": "node survey/scripts/reset-admin-password.js",
     "seed:super-admin": "node survey/scripts/seed-super-admin.js",
+    "survey:remove-old-super-admin": "node survey/scripts/remove-old-super-admin.js",
     "appointments:import-enquiries": "node survey/scripts/import-enquiries.js"
   },
   "keywords": [],

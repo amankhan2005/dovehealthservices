@@ -244,7 +244,10 @@ browsers block it. Instead:
   Admin password. The first Super Admin is created once, directly in MongoDB, by the interactive
   `npm run seed:super-admin` (no environment variable; the password is typed hidden, stored only
   as a bcrypt hash, and is a *temporary* one that must be replaced at the first sign-in; the
-  script is idempotent and never touches an existing Super Admin). Each session
+  script is idempotent, never touches an existing Super Admin, and never reuses an older record:
+the new Super Admin is always a fresh account). An old Super Admin record is deleted only by
+`npm run survey:remove-old-super-admin` (interactive, confirms the database and the full email;
+ends its sessions, deletes it with its 2FA secret, keeps audit history and all other data). Each session
   records a fingerprint of the account's current password hash, so any password change —
   self-service, a Super Admin reset, or the CLI — ends all of its sessions. Roles, temporary
   passwords, migration and rollback: `survey/README.md` §4. Lost Super Admin password:

@@ -1,5 +1,6 @@
 // MongoDB-backed Admin Panel accounts: the one-time Super Admin seed (npm run seed:super-admin;
-// nothing from the environment, never the website tool's ADMIN_PASS), sign-in
+// nothing from the environment, never the website tool's ADMIN_PASS, never an old record reused),
+// removal of an old Super Admin record (npm run survey:remove-old-super-admin), sign-in
 // against the database, sign-in throttling, the three roles (Super Admin, Admin, Manager),
 // Super Admin provisioning of employees, temporary passwords and password changes.
 import { COMPANY_DOMAIN } from "./use-employee-env.js";
@@ -15,7 +16,8 @@ import { emailIndex, encrypt } from "../lib/crypto.js";
 import { maskEmail } from "../lib/mask.js";
 import { generateTemporaryPassword, hashPassword, isPasswordHash, passwordPolicyErrors, verifyPassword } from "../lib/passwords.js";
 import { permissionsFor } from "../lib/permissions.js";
-import { checkSuperAdmin, previousVersionProfile, SeedError, seedSuperAdmin } from "../services/adminAccounts.js";
+import { checkSuperAdmin, olderSuperAdminRecords, RemovalError, removeSuperAdmin, SeedError, seedSuperAdmin, superAdminRecords } from "../services/adminAccounts.js";
+import { recordLoginFailure, throttleKeys } from "../services/loginThrottle.js";
 import { memoryOutbox, setTestSendHook } from "../services/mailer.js";
 import { resetAdminPassword } from "../scripts/reset-admin-password.js";
 import { waitForResetJobs } from "../services/passwordReset.js";
@@ -213,34 +215,34 @@ describe("Super Admin seed (npm run seed:super-admin), independent of the enviro
     });
   });
 
-  test("the previous version's Super Admin profile is upgraded in place: same id, 2FA, history and audit records kept", async () => {
+  test("the previous version's Super Admin record is never reused: its email is refused, the new Super Admin is a fresh account, the old record is untouched", async () => {
     await withScratchAccounts(async () => {
       const created = new Date("2025-03-01T12:00:00Z");
-      const legacy = await AdminUser.collection.insertOne({ name: "Super Admin", email: ADMIN.email, passwordHash: "!env-managed: ADMIN_PASS", role: "super_admin", active: true, totpEnabled: true, totpSecretEnc: "v1:kept", totpLastStep: -1, lastLoginAt: created, createdAt: created, updatedAt: created });
-      await AuditLog.create({ action: "auth.login", actor: legacy.insertedId, actorEmail: ADMIN.email, targetType: "admin_user", targetId: String(legacy.insertedId), at: created });
-      // Other pre-migration records (old seeded accounts) are left untouched and stay refused.
-      await AdminUser.collection.insertOne({ name: "Old", email: "old-seed@test.invalid", passwordHash: "$2b$04$abcdefghijklmnopqrstuuJ8m5u8b4dG6JvR1aU6hS0q1o1yU2N7S", role: "super_admin", active: true });
-      assert.equal((await previousVersionProfile()).email, ADMIN.email);
-      const result = await seedSuperAdmin({ email: ADMIN.email, password: SEED_PASSWORD });
-      assert.equal(result.action, "migrated");
-      const u = await AdminUser.findById(legacy.insertedId).select("+passwordHash +totpSecretEnc").lean();
-      assert.equal(u.authVersion, 2);
-      assert.equal(u.role, "super_admin");
-      assert.equal(u.totpEnabled, true, "two-factor sign-in kept");
-      assert.equal(u.totpSecretEnc, "v1:kept");
-      assert.equal(+u.createdAt, +created);
-      assert.equal(+u.lastLoginAt, +created);
-      assert.equal(u.mustChangePassword, true);
-      assert.match(u.passwordHash, BCRYPT_HASH);
-      assert.equal(await verifyPassword(WEBSITE_TOOL.pass, u.passwordHash), false, "ADMIN_PASS is not copied");
-      assert.ok(await AuditLog.exists({ actor: legacy.insertedId, action: "auth.login", at: created }), "audit history kept");
-      assert.ok(await AuditLog.exists({ action: "auth.super_admin_seeded", "details.mode": "migrated" }));
-      assert.equal((await login(ADMIN.email, SEED_PASSWORD)).data.twoFactorRequired, true, "the existing second factor is still asked for");
-      assert.equal((await login(ADMIN.email, WEBSITE_TOOL.pass)).status, 401);
-      const old = await AdminUser.findOne({ email: "old-seed@test.invalid" }).lean();
-      assert.equal(old.authVersion, undefined, "other legacy record not upgraded");
-      assert.equal(await previousVersionProfile(), null);
-      assert.equal((await seedSuperAdmin({ email: ADMIN.email, password: SEED_PASSWORD })).action, "exists");
+      const legacy = await AdminUser.collection.insertOne({ name: "Super Admin", email: "old-owner@test.invalid", passwordHash: "!env-managed: ADMIN_PASS", role: "super_admin", active: true, totpEnabled: true, totpSecretEnc: "v1:old-secret", recoveryCodeHashes: ["old-rc"], totpLastStep: -1, lastLoginAt: created, createdAt: created, updatedAt: created });
+      const before = await AdminUser.collection.findOne({ _id: legacy.insertedId });
+      assert.deepEqual((await olderSuperAdminRecords()).map((r) => r.email), ["old-owner@test.invalid"]);
+      await assert.rejects(seedSuperAdmin({ email: "Old-Owner@test.invalid", password: SEED_PASSWORD }), (err) => {
+        assert.ok(err instanceof SeedError);
+        assert.match(err.message, /previous version's Super Admin record, which is never reused.*survey:remove-old-super-admin.*Nothing was changed/);
+        return true;
+      });
+      const result = await seedSuperAdmin({ email: ADMIN.email, name: "New Owner", password: SEED_PASSWORD });
+      assert.equal(result.action, "created");
+      assert.notEqual(result.id, String(legacy.insertedId), "a new record, not the old one");
+      const fresh = await AdminUser.findById(result.id).select("+passwordHash +totpSecretEnc +recoveryCodeHashes").lean();
+      assert.equal(fresh.name, "New Owner");
+      assert.equal(fresh.totpEnabled, false, "two-factor sign-in starts off");
+      assert.ok(!fresh.totpSecretEnc && !(fresh.recoveryCodeHashes || []).length, "no 2FA secret or recovery codes carried over");
+      assert.equal(fresh.lastLoginAt ?? null, null, "no history carried over");
+      assert.ok(+fresh.createdAt > +created);
+      assert.match(fresh.passwordHash, BCRYPT_HASH);
+      assert.deepEqual(await AdminUser.collection.findOne({ _id: legacy.insertedId }), before, "the old record is left exactly as it was");
+      const first = await login(ADMIN.email, SEED_PASSWORD);
+      assert.equal(first.status, 200);
+      assert.ok(!first.data.twoFactorRequired, "the old second factor is not asked for");
+      assert.equal((await login("old-owner@test.invalid", SEED_PASSWORD)).status, 401);
+      assert.ok(await AuditLog.exists({ action: "auth.super_admin_seeded", "details.mode": "created", targetId: result.id }));
+      assert.equal(await AuditLog.countDocuments({ "details.mode": "migrated" }), 0);
     });
   });
 
@@ -322,6 +324,157 @@ describe("Super Admin seed (npm run seed:super-admin), independent of the enviro
     assert.equal(noUri.status, 1);
     assert.match(noUri.stderr, /MONGO_URI is not set/);
     assert.equal(await AdminUser.countDocuments({ email: "x@test.invalid" }), 0);
+  });
+});
+
+// ---------------------------------------------------------------- removing an old Super Admin
+
+describe("removing an old Super Admin record (npm run survey:remove-old-super-admin)", () => {
+  const OLD = "old-owner@test.invalid";
+  const ADMIN_COLLECTIONS = ["survey_admin_users", "survey_admin_sessions", "survey_admin_password_resets", "survey_admin_login_throttle", "survey_audit_logs"];
+  const future = () => new Date(Date.now() + 3600_000);
+
+  // Every collection except the five the removal may touch, as it is right now.
+  async function otherCollections() {
+    const db = mongoose.connection.db;
+    const out = {};
+    for (const { name } of await db.listCollections().toArray()) {
+      if (!ADMIN_COLLECTIONS.includes(name)) out[name] = JSON.stringify(await db.collection(name).find({}).sort({ _id: 1 }).toArray());
+    }
+    return out;
+  }
+
+  async function insertOldSuperAdmin() {
+    const at = new Date("2025-03-01T12:00:00Z");
+    const r = await AdminUser.collection.insertOne({ name: "Super Admin", email: OLD, passwordHash: "!env-managed: ADMIN_PASS", role: "super_admin", active: true, totpEnabled: true, totpSecretEnc: "v1:old-secret", recoveryCodeHashes: ["old-rc"], totpLastStep: -1, lastLoginAt: at, createdAt: at, updatedAt: at });
+    return r.insertedId;
+  }
+
+  test("lists every Super Admin record, read-only", async () => {
+    await withScratchAccounts(async () => {
+      const oldId = await insertOldSuperAdmin();
+      await seedSuperAdmin({ email: ADMIN.email, password: SEED_PASSWORD });
+      await AdminSession.create({ user: oldId, tokenId: "list-old-1", expiresAt: future() });
+      const before = JSON.stringify(await AdminUser.collection.find({}).toArray());
+      const records = await superAdminRecords();
+      assert.deepEqual(records.map((r) => [r.email, r.kind, r.twoFactor, r.openSessions]), [[OLD, "previous", true, 1], [ADMIN.email, "current", false, 0]]);
+      assert.equal(JSON.stringify(await AdminUser.collection.find({}).toArray()), before, "listing changes nothing");
+      await AdminSession.deleteMany({ tokenId: "list-old-1" });
+    });
+  });
+
+  test("deletes only the chosen record: its sessions end, its unused reset links and throttle entries go; audit history, other accounts and all other data are kept", async () => {
+    await withScratchAccounts(async () => {
+      const oldId = await insertOldSuperAdmin();
+      const seeded = await seedSuperAdmin({ email: ADMIN.email, password: SEED_PASSWORD });
+      const manager = await AdminUser.create({ name: "Mia Manager", email: "mia@test.invalid", role: "manager", status: "active", authVersion: 2, passwordHash: await hashPassword("Manager-Own-Pass-551") });
+      const keepSession = await t.signIn(ADMIN.email, SEED_PASSWORD);
+      assert.equal(keepSession.status, 200);
+      // The old record's sessions, reset links (one unused, one used), throttle entries and history.
+      await AdminSession.create([{ user: oldId, tokenId: "rm-old-1", expiresAt: future() }, { user: oldId, tokenId: "rm-old-2", expiresAt: future() }]);
+      await AdminPasswordReset.create([{ user: oldId, tokenHash: "rm-old-unused", expiresAt: future() }, { user: oldId, tokenHash: "rm-old-used", expiresAt: future(), usedAt: new Date() }, { user: manager._id, tokenHash: "rm-keep-manager", expiresAt: future() }]);
+      await recordLoginFailure({ email: OLD, ip: "203.0.113.9" });
+      await recordLoginFailure({ email: "mia@test.invalid", ip: "203.0.113.9" });
+      await AuditLog.create({ action: "auth.login", actor: oldId, actorEmail: OLD, targetType: "admin_user", targetId: String(oldId), at: new Date("2025-03-02T09:00:00Z") });
+      // Business data in other collections, including one the app doesn't know about.
+      const appt = await Appointment.collection.insertOne({ name: "Keep Me", email: "keep.me@example.org", phone: "4105550111", service: "Personal Counseling", date: "2026-12-20", createdAt: new Date(), updatedAt: new Date() });
+      const employee = await makeEmployee();
+      await mongoose.connection.db.collection("qa_unrelated").insertOne({ note: "must survive" });
+
+      const others = await otherCollections();
+      const auditBefore = await AuditLog.find({}).sort({ _id: 1 }).lean();
+      const keptAccounts = JSON.stringify(await AdminUser.collection.find({ _id: { $ne: oldId } }).sort({ _id: 1 }).toArray());
+      const keptSessions = JSON.stringify(await AdminSession.find({ user: { $ne: oldId } }).sort({ _id: 1 }).lean());
+      const oldKeys = throttleKeys(OLD, "203.0.113.9");
+      const miaKeys = throttleKeys("mia@test.invalid", "203.0.113.9");
+
+      const result = await removeSuperAdmin({ email: "  OLD-Owner@test.invalid " });
+      assert.deepEqual(result, { email: OLD, kind: "previous", twoFactorWasOn: true, sessionsEnded: 2, resetLinksRemoved: 1, throttleEntriesRemoved: 2 });
+
+      assert.equal(await AdminUser.exists({ _id: oldId }), null, "the record (with its 2FA secret and recovery codes) is gone");
+      assert.equal(JSON.stringify(await AdminUser.collection.find({}).sort({ _id: 1 }).toArray()), keptAccounts, "every other account unchanged");
+      const oldSessions = await AdminSession.find({ user: oldId }).lean();
+      assert.equal(oldSessions.length, 2, "sessions are kept as records…");
+      assert.ok(oldSessions.every((x) => x.revokedAt), "…and ended");
+      assert.equal(JSON.stringify(await AdminSession.find({ user: { $ne: oldId } }).sort({ _id: 1 }).lean()), keptSessions, "other sessions unchanged");
+      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: keepSession })).status, 200, "the new Super Admin stays signed in");
+      assert.deepEqual((await AdminPasswordReset.find({}).lean()).map((x) => x.tokenHash).sort(), ["rm-keep-manager", "rm-old-used"], "only the unused link of the removed record is deleted");
+      assert.equal(await AdminLoginThrottle.countDocuments({ key: { $in: [oldKeys.account, oldKeys.pair] } }), 0);
+      assert.equal(await AdminLoginThrottle.countDocuments({ key: { $in: [miaKeys.account, miaKeys.pair, oldKeys.ip] } }), 3, "other throttle entries kept");
+      const auditAfter = await AuditLog.find({}).sort({ _id: 1 }).lean();
+      assert.deepEqual(auditAfter.slice(0, auditBefore.length), auditBefore, "audit history kept, unchanged");
+      assert.equal(auditAfter.length, auditBefore.length + 1);
+      const entry = auditAfter.at(-1);
+      assert.equal(entry.action, "admin_user.super_admin_removed");
+      assert.equal(entry.targetId, String(oldId));
+      assert.equal(entry.actorEmail, "cli");
+      assert.ok(!JSON.stringify(entry.details).includes(OLD), "the audit entry holds the masked email only");
+      assert.deepEqual(await otherCollections(), others, "every other collection unchanged");
+      assert.equal(seeded.action, "created");
+
+      await assert.rejects(removeSuperAdmin({ email: OLD }), RemovalError, "a second run finds nothing to remove");
+      await Appointment.collection.deleteOne({ _id: appt.insertedId });
+      await EmployeeAccount.deleteOne({ _id: employee.id });
+      await mongoose.connection.db.collection("qa_unrelated").drop();
+      await AdminPasswordReset.deleteMany({ tokenHash: /^rm-/ });
+      await AdminSession.deleteMany({ tokenId: /^rm-old-/ });
+    });
+  });
+
+  test("a Super Admin made by the seed script can be removed too: signed out at once, its 2FA gone; then a fresh one is seeded", async () => {
+    await withScratchAccounts(async () => {
+      const first = await seedSuperAdmin({ email: ADMIN.email, password: SEED_PASSWORD });
+      const session = await t.signIn(ADMIN.email, SEED_PASSWORD);
+      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: session })).status, 200);
+      await AdminUser.updateOne({ _id: first.id }, { $set: { totpEnabled: true, totpSecretEnc: "v1:seeded-secret", recoveryCodeHashes: ["rc"] } });
+      assert.equal((await seedSuperAdmin({ email: "new-owner@test.invalid", password: SEED_PASSWORD })).action, "exists", "the seed never replaces an existing Super Admin");
+
+      const result = await removeSuperAdmin({ email: ADMIN.email, expectedId: first.id });
+      assert.equal(result.kind, "current");
+      assert.equal(result.twoFactorWasOn, true);
+      assert.equal(result.sessionsEnded, 1);
+      assert.equal((await t.api("GET", "/api/survey/auth/me", { token: session })).status, 401, "signed out at once");
+      assert.equal((await login(ADMIN.email, SEED_PASSWORD)).status, 401);
+      assert.deepEqual(await superAdminRecords(), []);
+      assert.equal((await checkSuperAdmin({ log: quietLog })).superAdmin, false);
+
+      const fresh = await seedSuperAdmin({ email: "new-owner@test.invalid", name: "New Owner", password: SEED_PASSWORD });
+      assert.equal(fresh.action, "created");
+      assert.notEqual(fresh.id, first.id);
+      const u = await AdminUser.findById(fresh.id).select("+totpSecretEnc").lean();
+      assert.equal(u.totpEnabled, false);
+      assert.ok(!u.totpSecretEnc);
+    });
+  });
+
+  test("refuses anything that isn't a Super Admin record, and a record that changed since it was listed: nothing changed", async () => {
+    await withScratchAccounts(async () => {
+      const oldId = await insertOldSuperAdmin();
+      await AdminUser.create({ name: "Mia Manager", email: "mia@test.invalid", role: "manager", status: "active", authVersion: 2, passwordHash: await hashPassword("Manager-Own-Pass-551") });
+      await AdminUser.collection.insertOne({ name: "Old HR", email: "old-hr@test.invalid", passwordHash: "x", role: "hr_admin", active: true });
+      const before = JSON.stringify(await AdminUser.collection.find({}).sort({ _id: 1 }).toArray());
+      const audits = await AuditLog.countDocuments({});
+      for (const input of [{ email: "mia@test.invalid" }, { email: "old-hr@test.invalid" }, { email: "nobody@test.invalid" }, { email: "" }, {}, { email: OLD, expectedId: new mongoose.Types.ObjectId() }]) {
+        await assert.rejects(removeSuperAdmin(input), (err) => err instanceof RemovalError && /Nothing was changed/.test(err.message));
+      }
+      assert.equal(JSON.stringify(await AdminUser.collection.find({}).sort({ _id: 1 }).toArray()), before);
+      assert.equal(await AuditLog.countDocuments({}), audits);
+      assert.ok(await AdminUser.exists({ _id: oldId }));
+    });
+  });
+
+  test("the command runs only in an interactive terminal and prints no connection string", async () => {
+    const { spawnSync } = await import("node:child_process");
+    const script = fileURLToPath(new URL("../scripts/remove-old-super-admin.js", import.meta.url));
+    const run = (env) => spawnSync(process.execPath, [script, "--email", ADMIN.email], { env: { ...process.env, ...env }, input: `x\n${ADMIN.email}\nyes\n`, encoding: "utf8" });
+    const res = run({ MONGO_URI: t.mongoUri });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /interactive terminal/);
+    assert.ok(!(res.stdout + res.stderr).includes(t.mongoUri));
+    const noUri = run({ MONGO_URI: "" });
+    assert.equal(noUri.status, 1);
+    assert.match(noUri.stderr, /MONGO_URI is not set/);
+    assert.ok(await AdminUser.exists({ email: ADMIN.email }), "nothing was removed");
   });
 });
 
@@ -412,6 +565,19 @@ describe("Super Admin: promote employees to Admin / Manager", () => {
     const again = await t.api("POST", "/api/survey/admin/accounts", { token: superAdmin, body: { employeeId: employee.id, role: "manager" } });
     assert.equal(again.status, 409);
     assert.equal(await AdminUser.countDocuments({ email: employee.email }), 1);
+  });
+
+  test("the previous version's Super Admin record is never repurposed as an Admin or Manager", async () => {
+    const employee = await makeEmployee();
+    const at = new Date("2025-03-01T12:00:00Z");
+    const legacy = await AdminUser.collection.insertOne({ name: "Super Admin", email: employee.email, passwordHash: "!env-managed: ADMIN_PASS", role: "super_admin", active: true, totpEnabled: true, totpSecretEnc: "v1:x", createdAt: at, updatedAt: at });
+    const before = await AdminUser.collection.findOne({ _id: legacy.insertedId });
+    const res = await t.api("POST", "/api/survey/admin/accounts", { token: superAdmin, body: { employeeId: employee.id, role: "admin" } });
+    assert.equal(res.status, 409);
+    assert.match(JSON.stringify(res.data), /never reused/);
+    assert.deepEqual(await AdminUser.collection.findOne({ _id: legacy.insertedId }), before);
+    assert.equal(memoryOutbox.filter((m) => m.to === employee.email).length, 0, "no invitation sent");
+    await AdminUser.deleteOne({ _id: legacy.insertedId });
   });
 
   test("only verified company employees qualify: other domains and switched-off employees are refused", async () => {

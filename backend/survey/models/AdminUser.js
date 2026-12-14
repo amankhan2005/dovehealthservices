@@ -11,8 +11,9 @@ import mongoose from "mongoose";
 //
 // Only accounts with authVersion 2 can sign in. Records from earlier versions (the previous
 // version's password-free Super Admin profile, "hr_admin"/"viewer" roles, old seeded accounts)
-// are kept as they are and refused until the seed script (same email) or a Super Admin
-// re-provisions them.
+// are kept as they are and refused. The previous version's Super Admin record is never reused —
+// the seed script always creates a new account — and can be deleted with
+// npm run survey:remove-old-super-admin. Other old records can be re-provisioned by a Super Admin.
 export const ROLES = ["super_admin", "admin", "manager"];
 export const ASSIGNABLE_ROLES = ["admin", "manager"];
 export const LEGACY_ROLES = ["hr_admin", "viewer"];

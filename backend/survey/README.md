@@ -27,9 +27,10 @@ npm run survey:gen-secrets         # prints SURVEY_JWT_SECRET / SURVEY_DATA_ENCR
 npm run dev                        # http://localhost:10000
 
 # Dashboard sign-in: after the API has started once, create the Super Admin in MongoDB (once).
-# The script reads only MONGO_URI from the environment (not .env) and asks for the email and a
-# temporary password at its prompts. Sign in within 24 hours and choose your own password.
-MONGO_URI=mongodb://127.0.0.1:27017/dove npm run seed:super-admin
+# It takes MONGO_URI from backend/.env like the API (a MONGO_URI already set in the environment
+# wins) and asks for the email and a temporary password at its prompts. Check the database it
+# shows before you type its name. Sign in within 24 hours and choose your own password.
+npm run seed:super-admin
 
 # Optional, development only: sample data so the dashboard has something to show.
 # Refuses to run in production or against a non-local database.
@@ -125,7 +126,7 @@ inbox, and `ADMIN_USER` / `ADMIN_PASS` belong only to the website content tool (
 `ADMIN_PASS` as a Super Admin password (seed script, password change, reset link, CLI).
 
 ```bash
-npm run seed:super-admin          # Render Shell: MONGO_URI is already set
+npm run seed:super-admin          # from backend/ — MONGO_URI from the environment (Render), else backend/.env
 ```
 
 Run it after the API on this version has started once against the database (its start-up builds
@@ -135,8 +136,10 @@ environment variables, so they don't end up in shell history or the service's se
 
 1. It shows the target database (hosts and name — never credentials or the connection string) and
    asks you to type the database name to continue.
-2. If the previous (ENV-based) version's Super Admin profile is in the database, it says so: enter
-   that same email to keep its two-factor set-up and audit history (it is upgraded in place).
+2. If the previous (ENV-based) version's Super Admin record is in the database, it says so. That
+   record is **never reused or upgraded**, and its email is refused: the new Super Admin is always a
+   separate, new account (no 2FA, history or id carried over). Delete the old record with
+   `npm run survey:remove-old-super-admin` (below).
 3. It asks for the Super Admin's email and name, then a **temporary** password twice, hidden. The
    password must pass the rules below and must not be `ADMIN_PASS`; three tries.
 4. It shows the email and database and asks you to type `yes`.
@@ -160,7 +163,30 @@ log.
   Admin; use `npm run survey:reset-admin-password -- --email <Super Admin email>` (same prompts,
   keeps 2FA and history).
 - Records from earlier versions (other emails, retired roles, old seeded accounts) are left in
-  place and can't sign in (only `authVersion: 2` accounts can).
+  place and can't sign in (only `authVersion: 2` accounts can). The previous version's Super Admin
+  record is never turned into an Admin or Manager either.
+
+### Deleting an old Super Admin record (fresh start)
+
+```bash
+npm run survey:remove-old-super-admin    # from backend/; same MONGO_URI rules as the seed script
+```
+
+Interactive terminal only. It lists every Super Admin record (masked email, previous version or
+seed script, 2FA on/off, open sessions, unused reset links) — read-only — then asks for the
+database name, the **full email** of the one record to delete, and `yes`. For that record only:
+
+- its sessions end (kept, marked revoked: anyone signed in as it is signed out at once);
+- its unused password-reset links and its sign-in throttle entries are deleted;
+- the account record is deleted, with its password hash, encrypted two-factor secret and recovery
+  codes — its authenticator-app entry never works again (remove it from the app).
+
+Audit history (which names the account by id and email), records that refer to it
+(`createdBy`/`updatedBy`), every other admin account and every other collection are kept; no
+collection is dropped. It records `admin_user.super_admin_removed` (masked email, counts). It can
+also delete a Super Admin made by the seed script (the seed script never replaces one); until the
+next `npm run seed:super-admin`, nobody can sign in as Super Admin. Fresh start, in order: deploy →
+`survey:remove-old-super-admin` → `seed:super-admin`.
 - Super Admin accounts can't be disabled, demoted or reset from the dashboard (nor can you change
   your own account there), so the last Super Admin can't be removed by accident.
 
@@ -253,14 +279,17 @@ When delivery fails, nobody is left with an unusable account without a visible w
 
 ### Rollback
 
-The change is additive: no record is deleted (`survey_admin_login_throttle` and
-`survey_admin_password_resets` are new collections that the previous version ignores). To roll
+The change is additive: no record is deleted, except by `survey:remove-old-super-admin` when you
+run it (`survey_admin_login_throttle` and `survey_admin_password_resets` are new collections that
+the previous version ignores). To roll
 back, redeploy the previous commit with `ADMIN_EMAIL` / `ADMIN_PASS` still set (they are unchanged
 — the website uses them):
 
 - The previous version signs the Super Admin in with `ADMIN_EMAIL` / `ADMIN_PASS` again (that's
   how it works — the credential overlap returns while rolled back) and refuses every other
   account: Admins and Managers can't sign in until you roll forward.
+- If the previous version's Super Admin record was deleted, the previous version creates a new one
+  for `ADMIN_EMAIL` at the first sign-in, **without** the old two-factor set-up.
 - If the seeded Super Admin's email is `ADMIN_EMAIL`, the previous version overwrites its stored
   password hash with its placeholder. After rolling forward, start-up logs that the Super Admin
   has no usable password: run `npm run survey:reset-admin-password -- --email <Super Admin email>`
@@ -409,7 +438,8 @@ scheduler run has completed in 30 minutes.
    string under *Connect → Drivers* by choosing an older driver version. Never set `timeoutMS`
    in the connection string (advisory GHSA-77w5-j825-v4qm).
 4. Create the first Super Admin once with `npm run seed:super-admin` in Render Shell (section 4),
-   sign in, review questions and privacy wording.
+   sign in, review questions and privacy wording. For a fresh start, first delete the old Super
+   Admin record with `npm run survey:remove-old-super-admin` (section 4).
 5. Health check: `GET /api/survey/public/health`.
 
 **Website (`frontend/`, survey portal in `frontend/src/portal/`)** — one Vite project, one Netlify

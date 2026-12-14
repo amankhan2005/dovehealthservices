@@ -15,6 +15,8 @@
 //      the role), as a TEMPORARY password: valid for 24 hours, and it must be changed at the
 //      first sign-in.
 //
+// Always a NEW account: an older Super Admin record (the previous version's) is never reused or
+// upgraded, and its email is refused — delete it with npm run survey:remove-old-super-admin.
 // Idempotent: if a Super Admin already exists it changes nothing (not its password, two-factor
 // set-up or history) and says so. Lost or expired password: npm run survey:reset-admin-password.
 // The password can't be the website content tool's ADMIN_PASS. Prints no password, hash or
@@ -26,7 +28,7 @@ import { pathToFileURL } from "node:url";
 import { AdminUser } from "../models/index.js";
 import { normaliseEmail } from "../lib/envAdmin.js";
 import { maskEmail } from "../lib/mask.js";
-import { adminLoginUrl, existingSuperAdmin, previousVersionProfile, SeedError, seedProblem, seedSuperAdmin } from "../services/adminAccounts.js";
+import { adminLoginUrl, existingSuperAdmin, olderSuperAdminRecords, SeedError, seedProblem, seedSuperAdmin } from "../services/adminAccounts.js";
 import { connectMongo } from "../../config/db.js";
 import { describeMongoTarget, promptHidden, promptLine } from "./admin-cli.js";
 
@@ -72,10 +74,11 @@ async function main() {
   const typed = await promptLine(`Type the database name ("${dbName}") to continue: `);
   if (typed.trim() !== dbName) throw new SeedError("Database name didn't match. Cancelled — nothing was changed.");
 
-  const previous = await previousVersionProfile();
-  if (previous) {
-    console.log(`Note: the previous version's Super Admin profile (${maskEmail(previous.email)}) is in this database.`);
-    console.log("      Enter that same email to keep its two-factor sign-in and history (it is upgraded in place).");
+  const older = await olderSuperAdminRecords();
+  if (older.length) {
+    console.log(`Note: this database still holds the previous version's Super Admin record (${older.map((o) => maskEmail(o.email)).join(", ")}).`);
+    console.log("      It is NOT reused and can't sign in; this creates a separate, new account with a different email.");
+    console.log("      To delete it: npm run survey:remove-old-super-admin");
   }
   const email = normaliseEmail(await promptLine("Super Admin email: "));
   const emailProblem = await seedProblem({ email });
@@ -107,7 +110,7 @@ async function main() {
     console.log(alreadyExists(result));
     return;
   }
-  console.log(`Done: ${result.email} is the Super Admin (${result.action === "migrated" ? "previous profile upgraded in place" : "new account"}, ${result.status}).`);
+  console.log(`Done: ${result.email} is the Super Admin (new account, ${result.status}; two-factor sign-in is off until you set it up).`);
   console.log(`Sign in at ${adminLoginUrl()} before ${result.expiresAt.toISOString()} with the temporary password,`);
   console.log("then choose your own password. (Expired before use: npm run survey:reset-admin-password -- --email <email>.)");
 }
