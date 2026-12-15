@@ -16,12 +16,20 @@ import { ah, conflict, forbidden, notFound, parse } from "../../lib/http.js";
 import { decrypt } from "../../lib/crypto.js";
 import { requirePermission, requireRecentAuth } from "../../middleware/auth.js";
 import { employeeIdentity, provisionFromEmployee, revokeSessions, sendTemporaryPassword, statusFields } from "../../services/adminAccounts.js";
+import { emailProviderProblem } from "../../services/mailer.js";
 import { audit } from "../../services/audit.js";
 
 const router = express.Router();
 const manage = requirePermission("admin_users:manage");
 const PAGE = 25;
 const MAX_EMPLOYEES = 5000;
+
+// Settings that are missing or malformed, plus a key Resend has actually rejected.
+function emailDelivery() {
+  const readiness = adminEmailReadiness();
+  const rejected = emailProviderProblem();
+  return rejected ? { ...readiness, ready: false, problems: [...readiness.problems, rejected] } : readiness;
+}
 
 const objectId = (id) => {
   if (!mongoose.isValidObjectId(id)) throw notFound("Account not found.");
@@ -76,7 +84,7 @@ router.get(
     res.set("Cache-Control", "no-store");
     // Whether invitations / temporary passwords / reset links can be emailed (problems name
     // settings only, never values), so the Super Admin sees why an email would fail.
-    res.json({ ok: true, roles: ASSIGNABLE_ROLES, emailDelivery: adminEmailReadiness(), items: accounts.map((a) => accountJSON(a, req)) });
+    res.json({ ok: true, roles: ASSIGNABLE_ROLES, emailDelivery: emailDelivery(), items: accounts.map((a) => accountJSON(a, req)) });
   })
 );
 

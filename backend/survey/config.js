@@ -277,6 +277,10 @@ export function adminEmailReadiness() {
   }
   if (transport === "resend") {
     if (!config.resendApiKey) problems.push("RESEND_API_KEY is not set, so Resend can't send anything.");
+    // A pasted key with quotes, spaces or a line break, or something that isn't a Resend key.
+    else if (!config.resendApiKey.startsWith("re_") || /[\s"'`]/.test(config.resendApiKey)) {
+      problems.push("RESEND_API_KEY doesn't look like a Resend API key: it should start with re_ and contain no spaces, quotes or line breaks. Paste the key again without them.");
+    }
     if (!process.env.EMAIL_FROM || /@resend\.dev\s*>?\s*$/i.test(emailFrom)) {
       problems.push("EMAIL_FROM is not set to an address on your verified Resend domain. Resend's test sender (onboarding@resend.dev) only delivers to the Resend account owner, so staff wouldn't receive their emails.");
     }

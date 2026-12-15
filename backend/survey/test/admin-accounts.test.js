@@ -567,6 +567,33 @@ describe("Super Admin: promote employees to Admin / Manager", () => {
     assert.equal(await AdminUser.countDocuments({ email: employee.email }), 1);
   });
 
+  test("a newly seeded Super Admin, as the dashboard calls it: the first POST asks for the password (403 REAUTH_REQUIRED, nothing created), the retry with the step-up token creates the account", async () => {
+    const session = await t.signIn(ADMIN.email, ADMIN.password); // no autoReauth: every step explicit
+    assert.equal(session.status, 200);
+    const me = await t.api("GET", "/api/survey/auth/me", { token: session });
+    assert.equal(me.data.user.role, "super_admin");
+    assert.equal(me.data.permissions.length, 21);
+    assert.ok(me.data.permissions.includes("admin_users:manage"));
+    const stored = await AdminUser.findOne({ email: ADMIN.email }).lean();
+    assert.equal(stored.authVersion, 2);
+    assert.equal(stored.bootstrapKey, "env-super-admin", "the seeded Super Admin");
+
+    const employee = await makeEmployee();
+    const first = await t.api("POST", "/api/survey/admin/accounts", { token: session, body: { employeeId: employee.id, role: "manager" } });
+    assert.equal(first.status, 403);
+    assert.equal(first.data.code, "REAUTH_REQUIRED", "the password prompt, not a permission refusal");
+    assert.equal(await AdminUser.countDocuments({ email: employee.email }), 0, "nothing created before the password is confirmed");
+    const wrong = await t.api("POST", "/api/survey/auth/reauth", { token: session, body: { password: "Not-The-Password-123" } });
+    assert.equal(wrong.status, 400);
+    const step = await t.api("POST", "/api/survey/auth/reauth", { token: session, body: { password: ADMIN.password } });
+    assert.equal(step.status, 200);
+    const retry = await t.api("POST", "/api/survey/admin/accounts", { token: session, body: { employeeId: employee.id, role: "manager" }, headers: { "X-Reauth-Token": step.data.reauthToken } });
+    assert.equal(retry.status, 201, JSON.stringify(retry.data));
+    assert.equal(retry.data.account.role, "manager");
+    const reused = await t.api("PATCH", `/api/survey/admin/accounts/${retry.data.account.id}/role`, { token: session, body: { role: "admin" }, headers: { "X-Reauth-Token": step.data.reauthToken } });
+    assert.equal(reused.data.code, "REAUTH_REQUIRED", "the step-up token is single-use");
+  });
+
   test("the previous version's Super Admin record is never repurposed as an Admin or Manager", async () => {
     const employee = await makeEmployee();
     const at = new Date("2025-03-01T12:00:00Z");
@@ -1123,6 +1150,76 @@ describe("Admin Panel email readiness", () => {
     assert.equal(res.data.emailDelivery.ready, false);
     config.adminAccounts.emailTransport = saved.transport;
     assert.equal((await t.api("GET", "/api/survey/admin/accounts", { token: superAdmin })).data.emailDelivery.ready, true);
+  });
+
+  test("a malformed RESEND_API_KEY (quotes, spaces, line break, not re_…) is reported without its value", () => {
+    config.adminAccounts.emailTransport = "resend";
+    process.env.EMAIL_FROM = "Dove Health <admin@dovehealthservices.com>";
+    config.adminAccounts.emailFrom = process.env.EMAIL_FROM;
+    for (const key of ['"re_secretvalue123"', " re_secretvalue123", "re_secretvalue123\n", "secretvalue123"]) {
+      config.resendApiKey = key;
+      const r = adminEmailReadiness();
+      assert.equal(r.ready, false, JSON.stringify(key));
+      assert.match(r.problems.join(" "), /doesn't look like a Resend API key/);
+      assert.ok(!JSON.stringify(r).includes("secretvalue123"));
+    }
+    config.resendApiKey = "re_secretvalue123";
+    assert.equal(adminEmailReadiness().ready, true);
+    config.resendApiKey = saved.key;
+    config.adminAccounts.emailTransport = saved.transport;
+  });
+
+  test("Resend rejecting the API key: the invitation fails safely with a clear message, the Super Admin is told, and resending works once the key is replaced", async () => {
+    const realFetch = globalThis.fetch;
+    const sent = [];
+    let keyValid = false;
+    // Resend's real answer for an unknown key; everything else goes to the real network stack (the test server).
+    globalThis.fetch = async (url, init) => {
+      if (!String(url).startsWith("https://api.resend.com")) return realFetch(url, init);
+      if (!keyValid) return new Response(JSON.stringify({ statusCode: 400, name: "validation_error", message: "API key is invalid" }), { status: 400, headers: { "content-type": "application/json" } });
+      sent.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: `email_${sent.length}` }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const FAKE_KEY = "re_fake_key_for_tests_0001";
+    try {
+      config.adminAccounts.emailTransport = "resend";
+      config.resendApiKey = FAKE_KEY;
+      process.env.EMAIL_FROM = "Dove Health <admin@dovehealthservices.com>";
+      config.adminAccounts.emailFrom = process.env.EMAIL_FROM;
+      const employee = await makeEmployee();
+      const res = await t.api("POST", "/api/survey/admin/accounts", { token: superAdmin, body: { employeeId: employee.id, role: "admin" } });
+      assert.equal(res.status, 201, "the account is created; only its email failed");
+      assert.equal(res.data.invitation.sent, false);
+      assert.match(res.data.invitation.error, /Resend rejected the API key \(RESEND_API_KEY is invalid, revoked or has no sending access\).*validation_error: API key is invalid/);
+      assert.ok(!JSON.stringify(res.data).includes(FAKE_KEY));
+      const stored = await AdminUser.findOne({ email: employee.email }).select("+passwordHash").lean();
+      assert.equal(stored.invitation.status, "failed");
+      assert.equal(isPasswordHash(stored.passwordHash), false, "no usable password until the email goes out");
+      assert.ok(await AuditLog.exists({ action: "admin_user.invitation_failed", targetId: String(stored._id) }));
+
+      const list = await t.api("GET", "/api/survey/admin/accounts", { token: superAdmin });
+      assert.equal(list.data.emailDelivery.ready, false);
+      assert.match(list.data.emailDelivery.problems.join(" "), /Resend rejected RESEND_API_KEY.*replace RESEND_API_KEY/);
+      assert.ok(!JSON.stringify(list.data).includes(FAKE_KEY));
+
+      keyValid = true; // the key was replaced
+      const again = await t.api("POST", `/api/survey/admin/accounts/${stored._id}/temporary-password`, { token: superAdmin });
+      assert.equal(again.status, 200, JSON.stringify(again.data));
+      assert.equal(again.data.invitation.sent, true);
+      assert.equal(sent.length, 1);
+      assert.deepEqual(sent[0].to, [employee.email]);
+      assert.equal(sent[0].from, process.env.EMAIL_FROM);
+      const temp = sent[0].text.match(/Temporary password: (\S+)/)[1];
+      const first = await login(employee.email, temp);
+      assert.equal(first.status, 200);
+      assert.equal(first.data.user.mustChangePassword, true);
+      assert.equal((await t.api("GET", "/api/survey/admin/accounts", { token: superAdmin })).data.emailDelivery.ready, true, "the warning clears once an email goes through");
+    } finally {
+      globalThis.fetch = realFetch;
+      config.adminAccounts.emailTransport = saved.transport;
+      config.adminAccounts.emailFrom = saved.from;
+      config.resendApiKey = saved.key;
+    }
   });
 
   test("a failed reset email leaves the password working and is recorded for the Super Admin", async () => {

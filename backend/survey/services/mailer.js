@@ -42,6 +42,20 @@ const PERMANENT_RESEND_ERRORS = new Set([
   "security_error",
 ]);
 
+// Resend's answers when the API key itself is the problem (wrong, revoked, from another account,
+// or a key without sending access). Resend reports an unknown key as
+// "validation_error: API key is invalid". Until RESEND_API_KEY is replaced, every email fails.
+const KEY_ERRORS = new Set(["invalid_api_key", "missing_api_key", "restricted_api_key"]);
+const isKeyRejection = (code, message) => KEY_ERRORS.has(code) || (code === "validation_error" && /api key/i.test(String(message || "")));
+
+// The last time Resend rejected the key, kept until an email goes through again. Shown to the
+// Super Admin with the email-readiness problems (never the key itself).
+let keyRejectedAt = null;
+export function emailProviderProblem() {
+  if (!keyRejectedAt) return null;
+  return `Resend rejected RESEND_API_KEY (last at ${keyRejectedAt.toISOString()}): the key is invalid, revoked or has no sending access, so no email can be sent. In Resend, create an API key with sending access, replace RESEND_API_KEY on the server (Render → Environment), then resend the failed emails.`;
+}
+
 export function transportName() {
   return config.emailTransport;
 }
@@ -89,7 +103,13 @@ export async function sendEmail({ to, subject, html, text, idempotencyKey, tags 
 
   if (result?.error) {
     const code = result.error.name || result.error.code || "unknown";
+    if (isKeyRejection(code, result.error.message)) {
+      if (!keyRejectedAt) console.error("[email] Resend rejected RESEND_API_KEY (invalid, revoked or no sending access). Nothing can be sent until it is replaced.");
+      keyRejectedAt = new Date();
+      throw new EmailError(`Resend rejected the API key (RESEND_API_KEY is invalid, revoked or has no sending access). Replace RESEND_API_KEY on the server with a valid key, then try again. [${code}: ${result.error.message}]`, { retryable: false });
+    }
     throw new EmailError(`${code}: ${result.error.message}`, { retryable: !PERMANENT_RESEND_ERRORS.has(code) });
   }
+  keyRejectedAt = null;
   return { id: result?.data?.id || null };
 }
